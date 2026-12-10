@@ -1,0 +1,302 @@
+// État de l'application : tout est chargé en mémoire au démarrage,
+// et chaque modification est répercutée dans IndexedDB.
+import { useSyncExternalStore } from 'react';
+import type { Backup } from './backup';
+import * as db from './db';
+import { cleanName, norm, uid } from './format';
+import { historyIndex } from './stats';
+import type { AppState, BodyWeight, Exercise, ID, Settings, Template, Workout } from './types';
+import { buildEntry, finalize } from './workout';
+
+export const DEFAULT_SETTINGS: Settings = {
+  restSeconds: 90,
+  sound: true,
+  vibrate: true,
+  keepAwake: true,
+  theme: 'dark',
+  lastExportAt: null,
+};
+
+let state: AppState = {
+  ready: false,
+  persistent: true,
+  exercises: [],
+  workouts: [],
+  active: null,
+  bodyweights: [],
+  templates: [],
+  settings: DEFAULT_SETTINGS,
+  rest: null,
+};
+
+const listeners = new Set<() => void>();
+let onPersistError: (err: unknown) => void = (err) => console.error(err);
+
+export function setPersistErrorHandler(fn: (err: unknown) => void) {
+  onPersistError = fn;
+}
+
+function subscribe(fn: () => void) {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+export const getState = () => state;
+
+/** Le sélecteur doit renvoyer une tranche de l'état telle quelle (pas d'objet recréé). */
+export function useStore<T>(selector: (s: AppState) => T): T {
+  return useSyncExternalStore(subscribe, () => selector(state));
+}
+
+function diffCollection<T extends { id: string }>(
+  store: db.CollectionName,
+  prev: T[],
+  next: T[],
+  ops: db.WriteOp[],
+) {
+  if (prev === next) return;
+  const before = new Map(prev.map((item) => [item.id, item]));
+  for (const item of next) {
+    if (before.get(item.id) !== item) ops.push({ store, key: item.id, value: item });
+    before.delete(item.id);
+  }
+  for (const id of before.keys()) ops.push({ store, key: id, value: undefined });
+}
+
+function commit(patch: Partial<AppState>) {
+  const prev = state;
+  state = { ...state, ...patch };
+  if (prev.ready && state.persistent) {
+    const ops: db.WriteOp[] = [];
+    diffCollection('exercises', prev.exercises, state.exercises, ops);
+    diffCollection('workouts', prev.workouts, state.workouts, ops);
+    diffCollection('bodyweights', prev.bodyweights, state.bodyweights, ops);
+    diffCollection('templates', prev.templates, state.templates, ops);
+    if (prev.settings !== state.settings) ops.push({ store: 'kv', key: 'settings', value: state.settings });
+    if (prev.active !== state.active) ops.push({ store: 'kv', key: 'active', value: state.active ?? undefined });
+    if (prev.rest !== state.rest) ops.push({ store: 'kv', key: 'rest', value: state.rest ?? undefined });
+    if (ops.length) db.write(ops).catch(onPersistError);
+  }
+  listeners.forEach((fn) => fn());
+}
+
+const byStart = (a: Workout, b: Workout) => a.startedAt - b.startedAt;
+const byDate = (a: BodyWeight, b: BodyWeight) => a.date.localeCompare(b.date);
+
+export async function initStore() {
+  let patch: Partial<AppState>;
+  try {
+    const snap = await db.loadAll();
+    patch = {
+      exercises: snap.exercises,
+      workouts: snap.workouts.sort(byStart),
+      bodyweights: snap.bodyweights.sort(byDate),
+      templates: snap.templates,
+      settings: { ...DEFAULT_SETTINGS, ...snap.settings },
+      active: snap.active ?? null,
+      rest: snap.rest ?? null,
+    };
+  } catch (err) {
+    console.error(err);
+    patch = { persistent: false };
+  }
+  state = { ...state, ...patch, ready: true };
+  listeners.forEach((fn) => fn());
+  // Demande au navigateur de ne pas purger les données en cas de manque de place.
+  try {
+    void navigator.storage?.persist?.();
+  } catch {
+    /* non disponible */
+  }
+}
+
+// ---------- Exercices ----------
+
+export function findExerciseByName(name: string): Exercise | undefined {
+  const key = norm(name);
+  return state.exercises.find((e) => norm(e.name) === key);
+}
+
+/** Crée l'exercice, ou renvoie celui qui porte déjà ce nom. */
+export function createExercise(rawName: string): Exercise | null {
+  const name = cleanName(rawName);
+  if (!name) return null;
+  const existing = findExerciseByName(name);
+  if (existing) return existing;
+  const exercise: Exercise = { id: uid(), name, createdAt: Date.now() };
+  commit({ exercises: [...state.exercises, exercise] });
+  return exercise;
+}
+
+/** Renvoie `false` si le nom est vide ou déjà pris par un autre exercice. */
+export function renameExercise(id: ID, rawName: string): boolean {
+  const name = cleanName(rawName);
+  if (!name) return false;
+  const clash = findExerciseByName(name);
+  if (clash && clash.id !== id) return false;
+  commit({ exercises: state.exercises.map((e) => (e.id === id ? { ...e, name } : e)) });
+  return true;
+}
+
+/** `seconds: undefined` revient au temps de récup par défaut. */
+export function setExerciseRest(id: ID, seconds: number | undefined) {
+  commit({
+    exercises: state.exercises.map((e) => {
+      if (e.id !== id) return e;
+      const { restSeconds: _drop, ...rest } = e;
+      return seconds === undefined ? rest : { ...rest, restSeconds: seconds };
+    }),
+  });
+}
+
+/** Supprime l'exercice et tout son historique. */
+export function deleteExercise(id: ID) {
+  const strip = (w: Workout): Workout => {
+    const exercises = w.exercises.filter((e) => e.exerciseId !== id);
+    return exercises.length === w.exercises.length ? w : { ...w, exercises };
+  };
+  commit({
+    exercises: state.exercises.filter((e) => e.id !== id),
+    workouts: state.workouts.map(strip).filter((w) => w.exercises.length > 0),
+    active: state.active ? strip(state.active) : null,
+    templates: state.templates.map((t) =>
+      t.exerciseIds.includes(id) ? { ...t, exerciseIds: t.exerciseIds.filter((x) => x !== id) } : t,
+    ),
+  });
+}
+
+// ---------- Séance en cours ----------
+
+export function startWorkout(templateId?: ID) {
+  if (state.active) return;
+  const template = templateId ? state.templates.find((t) => t.id === templateId) : undefined;
+  const index = historyIndex(state.workouts);
+  const known = new Set(state.exercises.map((e) => e.id));
+  const exercises = (template?.exerciseIds ?? [])
+    .filter((id) => known.has(id))
+    .map((id) => buildEntry(id, index.get(id)));
+  const active: Workout = {
+    id: uid(),
+    name: template?.name ?? '',
+    startedAt: Date.now(),
+    endedAt: null,
+    exercises,
+  };
+  commit({ active, rest: null });
+}
+
+export function updateActive(next: Workout) {
+  if (!state.active || state.active.id !== next.id) return;
+  commit({ active: next });
+}
+
+export function addExerciseToActive(exerciseId: ID) {
+  const active = state.active;
+  if (!active) return;
+  const entry = buildEntry(exerciseId, historyIndex(state.workouts).get(exerciseId));
+  commit({ active: { ...active, exercises: [...active.exercises, entry] } });
+}
+
+/** Enregistre la séance en cours. Renvoie `null` (et l'abandonne) si rien n'a été fait. */
+export function finishWorkout(includeUnchecked: boolean): Workout | null {
+  if (!state.active) return null;
+  const done = finalize(state.active, includeUnchecked, Date.now());
+  if (!done) {
+    commit({ active: null, rest: null });
+    return null;
+  }
+  commit({ workouts: [...state.workouts, done].sort(byStart), active: null, rest: null });
+  return done;
+}
+
+export function discardWorkout() {
+  commit({ active: null, rest: null });
+}
+
+// ---------- Séances passées ----------
+
+export function saveWorkout(w: Workout) {
+  commit({ workouts: state.workouts.map((x) => (x.id === w.id ? w : x)).sort(byStart) });
+}
+
+export function deleteWorkout(id: ID) {
+  commit({ workouts: state.workouts.filter((w) => w.id !== id) });
+}
+
+// ---------- Chrono de récup ----------
+
+export function startRest(seconds: number, label: string) {
+  commit({ rest: { endsAt: Date.now() + seconds * 1000, duration: seconds, label } });
+}
+
+export function adjustRest(deltaSeconds: number) {
+  const rest = state.rest;
+  if (!rest) return;
+  const now = Date.now();
+  const endsAt = Math.max(now, rest.endsAt + deltaSeconds * 1000);
+  const duration = deltaSeconds > 0 ? rest.duration + deltaSeconds : rest.duration;
+  commit({ rest: { ...rest, endsAt, duration } });
+}
+
+export function stopRest() {
+  if (state.rest) commit({ rest: null });
+}
+
+// ---------- Poids de corps ----------
+
+export function setBodyWeight(date: string, weight: number) {
+  const entry: BodyWeight = { id: date, date, weight };
+  commit({ bodyweights: [...state.bodyweights.filter((b) => b.date !== date), entry].sort(byDate) });
+}
+
+export function deleteBodyWeight(date: string) {
+  commit({ bodyweights: state.bodyweights.filter((b) => b.date !== date) });
+}
+
+// ---------- Séances types ----------
+
+export function saveTemplate(template: Template) {
+  const exists = state.templates.some((t) => t.id === template.id);
+  commit({
+    templates: exists
+      ? state.templates.map((t) => (t.id === template.id ? template : t))
+      : [...state.templates, template],
+  });
+}
+
+export function deleteTemplate(id: ID) {
+  commit({ templates: state.templates.filter((t) => t.id !== id) });
+}
+
+// ---------- Réglages et données ----------
+
+export function updateSettings(patch: Partial<Settings>) {
+  commit({ settings: { ...state.settings, ...patch } });
+}
+
+/** Remplace toutes les données par celles d'une sauvegarde. */
+export function restoreBackup(backup: Backup) {
+  commit({
+    exercises: backup.exercises,
+    workouts: [...backup.workouts].sort(byStart),
+    bodyweights: [...backup.bodyweights].sort(byDate),
+    templates: backup.templates,
+    settings: { ...DEFAULT_SETTINGS, ...backup.settings, lastExportAt: state.settings.lastExportAt },
+    active: null,
+    rest: null,
+  });
+}
+
+export function eraseEverything() {
+  commit({
+    exercises: [],
+    workouts: [],
+    bodyweights: [],
+    templates: [],
+    active: null,
+    rest: null,
+    settings: { ...state.settings, lastExportAt: null },
+  });
+}

@@ -1,0 +1,145 @@
+// Sauvegarde et restauration des données sous forme de fichier JSON.
+import { isoDate } from './format';
+import type { AppState, BodyWeight, Exercise, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
+
+export interface Backup {
+  app: 'forge';
+  version: 1;
+  exportedAt: number;
+  exercises: Exercise[];
+  workouts: Workout[];
+  bodyweights: BodyWeight[];
+  templates: Template[];
+  settings: Partial<Settings>;
+}
+
+export function makeBackup(state: AppState): Backup {
+  return {
+    app: 'forge',
+    version: 1,
+    exportedAt: Date.now(),
+    exercises: state.exercises,
+    workouts: state.workouts,
+    bodyweights: state.bodyweights,
+    templates: state.templates,
+    settings: state.settings,
+  };
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+function readSet(v: unknown): WorkoutSet | null {
+  if (!isObj(v) || !isStr(v.id)) return null;
+  return {
+    id: v.id,
+    weight: isNum(v.weight) ? v.weight : null,
+    reps: isNum(v.reps) ? v.reps : null,
+    done: v.done === true,
+    ...(isNum(v.doneAt) ? { doneAt: v.doneAt } : {}),
+  };
+}
+
+function readEntry(v: unknown): WorkoutExercise | null {
+  if (!isObj(v) || !isStr(v.id) || !isStr(v.exerciseId)) return null;
+  return { id: v.id, exerciseId: v.exerciseId, sets: list(v.sets).map(readSet).filter((s) => s !== null) };
+}
+
+function readWorkout(v: unknown): Workout | null {
+  if (!isObj(v) || !isStr(v.id) || !isNum(v.startedAt)) return null;
+  return {
+    id: v.id,
+    name: typeof v.name === 'string' ? v.name : '',
+    startedAt: v.startedAt,
+    endedAt: isNum(v.endedAt) ? v.endedAt : v.startedAt,
+    exercises: list(v.exercises).map(readEntry).filter((e) => e !== null),
+  };
+}
+
+function readExercise(v: unknown): Exercise | null {
+  if (!isObj(v) || !isStr(v.id) || !isStr(v.name)) return null;
+  return {
+    id: v.id,
+    name: v.name,
+    createdAt: isNum(v.createdAt) ? v.createdAt : Date.now(),
+    ...(isNum(v.restSeconds) ? { restSeconds: v.restSeconds } : {}),
+  };
+}
+
+function readBodyWeight(v: unknown): BodyWeight | null {
+  if (!isObj(v) || !isStr(v.date) || !/^\d{4}-\d{2}-\d{2}$/.test(v.date) || !isNum(v.weight)) return null;
+  return { id: v.date, date: v.date, weight: v.weight };
+}
+
+function readTemplate(v: unknown): Template | null {
+  if (!isObj(v) || !isStr(v.id) || !isStr(v.name)) return null;
+  return { id: v.id, name: v.name, exerciseIds: list(v.exerciseIds).filter(isStr) };
+}
+
+function readSettings(v: unknown): Partial<Settings> {
+  if (!isObj(v)) return {};
+  const out: Partial<Settings> = {};
+  if (isNum(v.restSeconds) && v.restSeconds >= 5 && v.restSeconds <= 3600) out.restSeconds = v.restSeconds;
+  if (typeof v.sound === 'boolean') out.sound = v.sound;
+  if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
+  if (typeof v.keepAwake === 'boolean') out.keepAwake = v.keepAwake;
+  if (v.theme === 'dark' || v.theme === 'light' || v.theme === 'auto') out.theme = v.theme;
+  return out;
+}
+
+/** Lit un fichier de sauvegarde. Lève une erreur (message en français) s'il n'est pas reconnu. */
+export function parseBackup(text: string): Backup {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error("Ce fichier n'est pas une sauvegarde valide.");
+  }
+  if (!isObj(raw) || raw.app !== 'forge') throw new Error("Ce fichier n'est pas une sauvegarde Forge.");
+  if (raw.version !== 1) throw new Error("Cette sauvegarde vient d'une version plus récente de l'appli.");
+  const not = <T>(x: T | null): x is T => x !== null;
+  return {
+    app: 'forge',
+    version: 1,
+    exportedAt: isNum(raw.exportedAt) ? raw.exportedAt : Date.now(),
+    exercises: list(raw.exercises).map(readExercise).filter(not),
+    workouts: list(raw.workouts).map(readWorkout).filter(not),
+    bodyweights: list(raw.bodyweights).map(readBodyWeight).filter(not),
+    templates: list(raw.templates).map(readTemplate).filter(not),
+    settings: readSettings(raw.settings),
+  };
+}
+
+/**
+ * Propose le fichier de sauvegarde : feuille de partage sur mobile quand c'est possible
+ * (sur iPhone, c'est le moyen fiable d'enregistrer dans Fichiers), téléchargement sinon.
+ * Renvoie `false` si l'utilisateur a annulé.
+ */
+export async function shareBackup(backup: Backup): Promise<boolean> {
+  const name = `forge-sauvegarde-${isoDate()}.json`;
+  const file = new File([JSON.stringify(backup)], name, { type: 'application/json' });
+
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'Sauvegarde Forge' });
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return false;
+      // Partage refusé : on retombe sur le téléchargement.
+    }
+  }
+
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return true;
+}
