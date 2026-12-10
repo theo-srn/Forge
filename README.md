@@ -4,7 +4,9 @@ Application de suivi de séances de musculation, pensée pour le téléphone (PW
 
 - **Séance en direct** : chrono de séance, ajout d'un exercice par son nom, séries poids × répétitions, chrono de récup avec bip et vibration.
 - **Pré-remplissage** : un exercice ajouté reprend ce qui a été fait la dernière fois.
-- **Bibliothèque d'exercices** : historique, records et graphique de progression pour chaque exercice.
+- **Objectif du jour** : pour chaque exercice, une rep de plus ou la charge au-dessus, d'après tes dernières séances.
+- **Bibliothèque d'exercices** : historique, records, graphique de progression et tendance pour chaque exercice.
+- **Suivi** : calendrier des groupes musculaires avec le repos restant (repère de 48 h), et séances par semaine.
 - **Séances types** : modèles pour démarrer une séance déjà remplie.
 - **Poids du corps** : pesées et courbe d'évolution.
 - **Sauvegarde** : export et import d'un fichier JSON.

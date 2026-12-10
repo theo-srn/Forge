@@ -1,12 +1,15 @@
 // Onglet « Séance » : accueil quand rien n'est en cours, séance en direct sinon.
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
+import { MuscleGrid } from '../components/MuscleGrid';
 import { ConfirmSheet, IconButton, Kg, Screen, Sheet, SheetAction, Tile, Toggle, TopBar } from '../components/ui';
+import { WeekBars } from '../components/WeekBars';
 import { WorkoutEditor } from '../components/WorkoutEditor';
 import { WorkoutRow } from '../components/WorkoutRow';
-import { daysAgo, fmtClock, fmtDuration, fmtRelative, fmtTime, plural } from '../lib/format';
+import { daysAgo, fmtClock, fmtDuration, fmtNum, fmtRelative, fmtTime, plural } from '../lib/format';
 import { useNow } from '../lib/hooks';
+import { muscleTimeline, weeklyAverage, weeklyCounts } from '../lib/insights';
 import { navigate, useSheet } from '../lib/router';
 import { summarize } from '../lib/stats';
 import {
@@ -41,6 +44,12 @@ function Home() {
     return workouts.filter((w) => daysAgo(w.startedAt) <= sinceMonday).length;
   }, [workouts]);
   const recent = useMemo(() => workouts.slice(-3).reverse(), [workouts]);
+
+  // Rafraîchi chaque minute : le repos restant par groupe musculaire se décompte tout seul.
+  const now = useNow(60_000);
+  const weeks = useMemo(() => weeklyCounts(workouts, 8, now), [workouts, now]);
+  const average = weeklyAverage(weeks, workouts[0]?.startedAt);
+  const timeline = useMemo(() => muscleTimeline(workouts, exercises, 14, now), [workouts, exercises, now]);
 
   return (
     <Screen
@@ -100,6 +109,45 @@ function Home() {
           </div>
         )}
       </section>
+
+      {workouts.length > 0 && (
+        <section className="section">
+          <header className="section-head">
+            <h2>Suivi</h2>
+          </header>
+          {(timeline.rows.length > 0 || timeline.unassigned.length > 0) && (
+            <div className="card chart-card">
+              <div className="chart-head">
+                <h3 className="chart-title">Groupes musculaires sur 14 jours</h3>
+              </div>
+              {timeline.rows.length > 0 && <MuscleGrid timeline={timeline} now={now} />}
+              {timeline.unassigned.length > 0 && (
+                <p className="mg-missing">
+                  Sans groupe musculaire :{' '}
+                  {timeline.unassigned.map((e, i) => (
+                    <Fragment key={e.id}>
+                      {i > 0 && ', '}
+                      <button className="link link-inline" onClick={() => navigate(`/exercices/${e.id}`)}>
+                        {e.name}
+                      </button>
+                    </Fragment>
+                  ))}
+                </p>
+              )}
+            </div>
+          )}
+          <div className="card chart-card">
+            <div className="chart-head">
+              <h3 className="chart-title">Séances par semaine</h3>
+              {average !== null && <span className="chart-stat">moyenne {fmtNum(average, 1)}</span>}
+            </div>
+            <WeekBars
+              weeks={weeks}
+              ariaLabel={`Séances par semaine, de la plus ancienne à la semaine en cours : ${weeks.map((w) => w.count).join(', ')}`}
+            />
+          </div>
+        </section>
+      )}
 
       {recent.length > 0 && (
         <section className="section">

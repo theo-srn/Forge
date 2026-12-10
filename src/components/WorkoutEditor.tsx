@@ -4,6 +4,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { buzz, primeAudio } from '../lib/alert';
 import { cx, fmtClock, fmtKg, fmtNum, fmtRelative } from '../lib/format';
 import { useLatest } from '../lib/hooks';
+import { nextTarget } from '../lib/insights';
 import { navigate, useSheet } from '../lib/router';
 import { type ExerciseHistory, historyIndex, liveFlags, PR_LABEL, type PRKind } from '../lib/stats';
 import { getState, setExerciseRest, startRest, useStore } from '../lib/store';
@@ -105,6 +106,7 @@ const ExerciseCard = memo(function ExerciseCard({
   handlers: Handlers;
 }) {
   const flags = useMemo(() => (live ? liveFlags(entry, hist) : new Map<ID, PRKind>()), [live, entry, hist]);
+  const target = useMemo(() => (live ? nextTarget(hist) : null), [live, hist]);
   const last = hist?.sessions[hist.sessions.length - 1];
   const bests = hist?.bests;
 
@@ -133,7 +135,17 @@ const ExerciseCard = memo(function ExerciseCard({
         </button>
         <IconButton icon="more" label="Options de l'exercice" onClick={() => handlers.entryMenu(entry.id)} />
       </header>
-      {live && <p className="ex-meta">{meta}</p>}
+      {live && (
+        <div className="ex-info">
+          <p className="ex-meta">{meta}</p>
+          {target && (
+            <p className="ex-target">
+              <Icon name="target" size={16} />
+              Objectif : {target.text}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className={cx('set-row set-header', !live && 'is-edit')} aria-hidden="true">
         <span>Série</span>

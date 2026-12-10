@@ -1043,10 +1043,28 @@ button.card:active,
   color: var(--text-3);
 }
 
-.ex-meta {
+.ex-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   margin: -6px 0 10px 2px;
+}
+
+.ex-meta {
   color: var(--text-2);
   font-size: 13px;
+}
+
+.ex-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ex-target .icon {
+  color: var(--accent-text);
 }
 
 .set-row {
@@ -1594,11 +1612,45 @@ button.card:active,
   padding: 14px 10px 6px;
 }
 
-.chart-title {
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
   margin: 0 6px 10px;
+}
+
+.chart-title {
   color: var(--text-2);
   font-size: 14px;
   font-weight: 600;
+}
+
+.chart-stat {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+/* Tendance : l'icône porte la couleur, le texte reste à l'encre. */
+.trend {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.trend.is-up .icon {
+  color: var(--ok);
+}
+
+.trend.is-down .icon {
+  color: var(--danger);
+}
+
+.trend.is-flat .icon {
+  color: var(--text-3);
 }
 
 .chart {
@@ -1651,6 +1703,15 @@ button.card:active,
   stroke-width: 2;
 }
 
+.chart-bar {
+  fill: var(--chart-series);
+  transition: opacity 0.12s ease;
+}
+
+.chart-bar.is-dim {
+  opacity: 0.4;
+}
+
 .chart-end {
   fill: var(--text);
   font-size: 12px;
@@ -1684,6 +1745,159 @@ button.card:active,
 .chart-tip span {
   color: var(--text-2);
   font-size: 12px;
+}
+
+/* Calendrier des groupes musculaires */
+
+.mg {
+  padding: 0 6px 4px;
+  border-radius: 8px;
+  outline-offset: 4px;
+}
+
+.mg-row {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.mg-head {
+  min-height: 18px;
+}
+
+.mg-cells {
+  align-self: stretch;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 2px;
+  touch-action: pan-y;
+}
+
+.mg-head .mg-cells span {
+  color: var(--text-3);
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.mg-head .mg-cells .is-today {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.mg-cell {
+  height: 14px;
+  border-radius: 3px;
+  background: var(--surface-2);
+}
+
+.mg-cell.is-on {
+  background: var(--chart-series);
+}
+
+.mg-cell.is-sel {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.mg-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mg-status {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.mg-status.is-ready .icon,
+.mg-ready-icon {
+  color: var(--ok);
+}
+
+.mg-status.is-rest .icon,
+.mg-rest-icon {
+  color: var(--gold-text);
+}
+
+.mg-caption {
+  min-height: 36px;
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mg-caption strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.mg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+
+.mg-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mg-missing {
+  margin: 2px 6px 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Choix des groupes musculaires d'un exercice */
+
+.muscle-chips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.muscle-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 48px;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.muscle-chip.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.muscle-chip.is-on .icon {
+  color: var(--accent-text);
 }
 
 .hist-row {

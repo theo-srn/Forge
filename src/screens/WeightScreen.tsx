@@ -138,7 +138,9 @@ export function WeightScreen() {
               </div>
 
               <section className="card chart-card">
-                <h2 className="chart-title">Poids de corps (kg)</h2>
+                <div className="chart-head">
+                  <h2 className="chart-title">Poids de corps (kg)</h2>
+                </div>
                 <LineChart
                   points={points}
                   formatValue={(v) => fmtKg(v, 1)}

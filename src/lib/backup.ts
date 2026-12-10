@@ -1,5 +1,6 @@
 // Sauvegarde et restauration des données sous forme de fichier JSON.
 import { isoDate } from './format';
+import { isMuscleId } from './muscles';
 import type { AppState, BodyWeight, Exercise, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
 
 export interface Backup {
@@ -66,6 +67,7 @@ function readExercise(v: unknown): Exercise | null {
     name: v.name,
     createdAt: isNum(v.createdAt) ? v.createdAt : Date.now(),
     ...(isNum(v.restSeconds) ? { restSeconds: v.restSeconds } : {}),
+    ...(Array.isArray(v.muscles) ? { muscles: v.muscles.filter(isMuscleId) } : {}),
   };
 }
 

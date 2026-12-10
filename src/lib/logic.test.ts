@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { parseBackup } from './backup';
 import { fmtClock, fmtDuration, norm, parseNum } from './format';
-import { searchExercises } from './search';
+import { muscleTimeline, nextTarget, recovery, trend, weeklyAverage, weeklyCounts, weekStart } from './insights';
+import { guessMuscles, musclesOf } from './muscles';
+import { searchExercises, SUGGESTIONS } from './search';
 import { epley, historyIndex, liveFlags, summarize, workoutFlags } from './stats';
 import type { Exercise, Workout, WorkoutSet } from './types';
 import { addSet, buildEntry, finalize, patchSet, pendingSets, resolveEnd } from './workout';
@@ -203,8 +205,189 @@ describe('sauvegarde', () => {
     expect(backup.settings).toEqual({ restSeconds: 120 });
   });
 
+  it('conserve les groupes musculaires choisis et écarte les inconnus', () => {
+    const backup = parseBackup(
+      JSON.stringify({
+        app: 'forge',
+        version: 1,
+        exercises: [
+          { id: 'a', name: 'Machine', muscles: ['dos', 'orteils'] },
+          { id: 'b', name: 'Squat' },
+        ],
+      }),
+    );
+    expect(backup.exercises[0].muscles).toEqual(['dos']);
+    expect('muscles' in backup.exercises[1]).toBe(false);
+  });
+
   it('refuse un fichier qui n’est pas une sauvegarde', () => {
     expect(() => parseBackup('pas du json')).toThrow();
     expect(() => parseBackup('{"app":"autre"}')).toThrow();
+  });
+});
+
+describe('groupes musculaires', () => {
+  it('reconnaît tous les exercices proposés', () => {
+    expect(SUGGESTIONS.filter((name) => guessMuscles(name).length === 0)).toEqual([]);
+  });
+
+  it('déduit les groupes du nom, sans accents ni casse', () => {
+    expect(guessMuscles('Développé couché')).toEqual(['pectoraux', 'triceps']);
+    expect(guessMuscles('DEVELOPPE MILITAIRE')).toEqual(['epaules', 'triceps']);
+    expect(guessMuscles('Rowing menton')).toEqual(['epaules']);
+    expect(guessMuscles('Rowing barre')).toEqual(['dos', 'biceps']);
+    expect(guessMuscles('Leg curl')).toEqual(['ischios']);
+    expect(guessMuscles('Curl marteau')).toEqual(['biceps']);
+    expect(guessMuscles('Écarté couché haltères')).toEqual(['pectoraux']);
+    expect(guessMuscles('Développé couché prise serrée')).toEqual(['triceps', 'pectoraux']);
+    expect(guessMuscles('Tirage vertical prise serrée')).toEqual(['dos', 'biceps']);
+    expect(guessMuscles('Soulevé de terre roumain')).toEqual(['ischios', 'fessiers']);
+    expect(guessMuscles('Presse à cuisses')).toEqual(['quadriceps', 'fessiers']);
+    expect(guessMuscles('Abducteurs')).toEqual(['fessiers']);
+    expect(guessMuscles('Adducteurs')).toEqual(['adducteurs']);
+    expect(guessMuscles('Gainage latéral')).toEqual(['abdos']);
+    expect(guessMuscles('Machine convergente')).toEqual([]);
+  });
+
+  it('donne la priorité au choix fait à la main', () => {
+    expect(musclesOf({ id: 'a', name: 'Squat', createdAt: 0 })).toEqual(['quadriceps', 'fessiers']);
+    expect(musclesOf({ id: 'a', name: 'Squat', createdAt: 0, muscles: ['fessiers'] })).toEqual(['fessiers']);
+    expect(musclesOf({ id: 'a', name: 'Squat', createdAt: 0, muscles: [] })).toEqual([]);
+  });
+});
+
+describe('objectif du jour', () => {
+  const target = (workouts: Workout[]) => nextTarget(historyIndex(workouts).get('x'));
+
+  it('ne propose rien sans historique', () => {
+    expect(nextTarget(undefined)).toBeNull();
+  });
+
+  it('propose une rep de plus tant que le seuil n’est pas atteint', () => {
+    expect(target([workout(1, 'x', [set(60, 10), set(60, 9), set(60, 8)])])).toEqual({
+      kind: 'reps',
+      text: 'une rep de plus à 60 kg',
+    });
+  });
+
+  it('propose de monter la charge au seuil par défaut, sans chiffre si le palier est inconnu', () => {
+    expect(target([workout(1, 'x', [set(60, 12), set(60, 12)])])).toEqual({ kind: 'weight', text: 'monter la charge' });
+  });
+
+  it('retient le seuil et le palier de la dernière hausse de charge', () => {
+    const workouts = [
+      workout(1, 'x', [set(60, 8), set(60, 8), set(60, 8)]),
+      workout(2, 'x', [set(62.5, 8), set(62.5, 7), set(62.5, 6)]),
+    ];
+    expect(target(workouts)?.text).toBe('une rep de plus à 62,5 kg');
+    // Nouveau tableau : l'historique est mis en cache par liste de séances.
+    const next = [...workouts, workout(3, 'x', [set(62.5, 8), set(62.5, 8), set(62.5, 8)])];
+    expect(target(next)).toEqual({ kind: 'weight', text: 'passer à 65 kg' });
+  });
+
+  it('ne regarde que les séries à la charge la plus lourde', () => {
+    const workouts = [
+      workout(1, 'x', [set(50, 5)]),
+      workout(2, 'x', [set(40, 12), set(50, 10), set(60, 5)]),
+    ];
+    expect(target(workouts)).toEqual({ kind: 'weight', text: 'passer à 70 kg' });
+  });
+
+  it('vise une rep de plus au poids du corps', () => {
+    expect(target([workout(1, 'x', [set(null, 10), set(null, 8)])])).toEqual({ kind: 'reps', text: 'une rep de plus' });
+  });
+});
+
+describe('tendance', () => {
+  const pts = (...values: [number, number][]) => values.map(([day, v]) => ({ t: day * DAY, v }));
+
+  it('demande au moins trois séances', () => {
+    expect(trend(pts([1, 60], [8, 62.5]))).toBeNull();
+  });
+
+  it('compare à la séance d’il y a environ quatre semaines', () => {
+    expect(trend(pts([1, 50], [8, 60], [15, 61], [22, 62], [29, 64], [36, 66]))).toEqual({
+      dir: 'up',
+      label: '+10 % en 4 semaines',
+    });
+  });
+
+  it('se rabat sur la première séance quand l’historique est court', () => {
+    expect(trend(pts([1, 80], [4, 78], [8, 76]))).toEqual({ dir: 'down', label: '−5 % en 7 jours' });
+  });
+
+  it('signale un plateau', () => {
+    expect(trend(pts([1, 55], [8, 60], [15, 60], [22, 60]))).toEqual({ dir: 'flat', label: 'Stable depuis 3 séances' });
+  });
+});
+
+describe('régularité', () => {
+  // Jeudi 10 décembre 2026, midi : la semaine commence le lundi 7.
+  const now = new Date(2026, 11, 10, 12).getTime();
+  const at = (y: number, m: number, d: number, h = 18): Workout => ({
+    id: `r${y}${m}${d}${h}`,
+    name: '',
+    startedAt: new Date(y, m - 1, d, h).getTime(),
+    endedAt: new Date(y, m - 1, d, h + 1).getTime(),
+    exercises: [],
+  });
+
+  it('fait commencer la semaine le lundi', () => {
+    expect(weekStart(now)).toBe(new Date(2026, 11, 7).getTime());
+    expect(weekStart(new Date(2026, 11, 13, 23).getTime())).toBe(new Date(2026, 11, 7).getTime());
+  });
+
+  it('compte les séances par semaine et ignore les plus anciennes', () => {
+    const workouts = [at(2026, 9, 1), at(2026, 11, 30, 7), at(2026, 12, 2), at(2026, 12, 6, 23), at(2026, 12, 7, 0), at(2026, 12, 9)];
+    const weeks = weeklyCounts(workouts, 4, now);
+    expect(weeks.map((w) => w.count)).toEqual([0, 0, 3, 2]);
+    expect(weeks[3].start).toBe(new Date(2026, 11, 7).getTime());
+  });
+
+  it('calcule la moyenne sur les semaines complètes depuis la première séance', () => {
+    const workouts = [at(2026, 11, 25), at(2026, 12, 2), at(2026, 12, 3), at(2026, 12, 9)];
+    const weeks = weeklyCounts(workouts, 8, now);
+    expect(weeklyAverage(weeks, workouts[0].startedAt)).toBe(1.5);
+    expect(weeklyAverage(weeklyCounts([at(2026, 12, 9)], 8, now), now)).toBeNull();
+  });
+});
+
+describe('repos par groupe musculaire', () => {
+  const now = new Date(2026, 11, 10, 12).getTime();
+  const ex = (id: string, name: string, extra: Partial<Exercise> = {}): Exercise => ({ id, name, createdAt: 0, ...extra });
+  const session = (daysBack: number, hour: number, exerciseId: string, sets: WorkoutSet[]): Workout => {
+    const start = new Date(2026, 11, 10 - daysBack, hour).getTime();
+    return { id: `m${daysBack}${exerciseId}`, name: '', startedAt: start, endedAt: start + 3_600_000, exercises: [{ id: 'e', exerciseId, sets }] };
+  };
+
+  it('place les séries de chaque groupe sur le bon jour', () => {
+    const exercises = [ex('bench', 'Développé couché'), ex('squat', 'Squat'), ex('odd', 'Machine convergente'), ex('none', 'Vélo', { muscles: [] })];
+    const workouts = [
+      session(20, 18, 'squat', [set(100, 5)]),
+      session(3, 18, 'bench', [set(60, 8), set(60, 8), set(60, 8, false)]),
+      session(1, 19, 'bench', [set(60, 8)]),
+      session(1, 20, 'odd', [set(40, 10)]),
+      session(1, 21, 'none', [set(null, 20)]),
+    ];
+    const tl = muscleTimeline(workouts, exercises, 14, now);
+    expect(tl.days).toHaveLength(14);
+    expect(tl.days[13]).toBe(new Date(2026, 11, 10).getTime());
+    expect(tl.rows.map((r) => r.id)).toEqual(['pectoraux', 'triceps', 'quadriceps', 'fessiers']);
+
+    const pecs = tl.rows[0];
+    expect(pecs.cells.map((c) => c.sets)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0]);
+    expect(pecs.cells[12].names).toEqual(['Développé couché']);
+    expect(pecs.lastAt).toBe(workouts[2].endedAt);
+    // Travaillé il y a 20 jours : hors du calendrier, mais la date reste connue.
+    expect(tl.rows[2].cells.every((c) => c.sets === 0)).toBe(true);
+    expect(tl.rows[2].lastAt).toBe(workouts[0].endedAt);
+    // Seul l'exercice jamais classé est signalé, pas celui marqué « aucun groupe ».
+    expect(tl.unassigned.map((e) => e.id)).toEqual(['odd']);
+  });
+
+  it('indique le repos restant, puis les jours écoulés', () => {
+    expect(recovery(now - 10 * 3_600_000, now)).toEqual({ ready: false, text: '38 h' });
+    expect(recovery(now - 47.5 * 3_600_000, now)).toEqual({ ready: false, text: '1 h' });
+    expect(recovery(now - 3 * DAY, now)).toEqual({ ready: true, text: '3 j' });
   });
 });

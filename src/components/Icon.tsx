@@ -71,6 +71,16 @@ const ICONS = {
   download: <path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" />,
   upload: <path d="M12 16V5M7 9.5l5-5 5 5M5 20h14" />,
   bookmark: <path d="M7 4h10v16l-5-3.5L7 20z" />,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="4" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    </>
+  ),
+  trendUp: <path d="M4 16.5l5.5-5.5 3.5 3.5L20 7.5M14.5 7.5H20V13" />,
+  trendDown: <path d="M4 7.5l5.5 5.5 3.5-3.5L20 16.5M14.5 16.5H20V11" />,
+  trendFlat: <path d="M4 12h16M15 7l5 5-5 5" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICONS;

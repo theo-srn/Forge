@@ -1,11 +1,26 @@
 export type ID = string;
 
+export type MuscleId =
+  | 'pectoraux'
+  | 'dos'
+  | 'epaules'
+  | 'biceps'
+  | 'triceps'
+  | 'abdos'
+  | 'quadriceps'
+  | 'ischios'
+  | 'fessiers'
+  | 'adducteurs'
+  | 'mollets';
+
 export interface Exercise {
   id: ID;
   name: string;
   createdAt: number;
   /** Temps de récup propre à l'exercice, en secondes. Sinon : réglage par défaut. */
   restSeconds?: number;
+  /** Groupes musculaires choisis à la main. Absent : ils sont déduits du nom. */
+  muscles?: MuscleId[];
 }
 
 export interface WorkoutSet {

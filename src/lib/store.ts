@@ -5,7 +5,7 @@ import type { Backup } from './backup';
 import * as db from './db';
 import { cleanName, norm, uid } from './format';
 import { historyIndex } from './stats';
-import type { AppState, BodyWeight, Exercise, ID, Settings, Template, Workout } from './types';
+import type { AppState, BodyWeight, Exercise, ID, MuscleId, Settings, Template, Workout } from './types';
 import { buildEntry, finalize } from './workout';
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -147,6 +147,17 @@ export function setExerciseRest(id: ID, seconds: number | undefined) {
       if (e.id !== id) return e;
       const { restSeconds: _drop, ...rest } = e;
       return seconds === undefined ? rest : { ...rest, restSeconds: seconds };
+    }),
+  });
+}
+
+/** `muscles: undefined` revient à la détection d'après le nom. */
+export function setExerciseMuscles(id: ID, muscles: MuscleId[] | undefined) {
+  commit({
+    exercises: state.exercises.map((e) => {
+      if (e.id !== id) return e;
+      const { muscles: _drop, ...rest } = e;
+      return muscles === undefined ? rest : { ...rest, muscles };
     }),
   });
 }
