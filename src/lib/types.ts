@@ -13,6 +13,14 @@ export type MuscleId =
   | 'adducteurs'
   | 'mollets';
 
+/**
+ * Type de séries d'un exercice.
+ * `reps` : charge × répétitions (sans charge : poids du corps).
+ * `assisted` : la charge saisie est une aide.
+ * `timed` : durée tenue, en secondes.
+ */
+export type ExerciseKind = 'reps' | 'assisted' | 'timed';
+
 export interface Exercise {
   id: ID;
   name: string;
@@ -21,16 +29,23 @@ export interface Exercise {
   restSeconds?: number;
   /** Groupes musculaires choisis à la main. Absent : ils sont déduits du nom. */
   muscles?: MuscleId[];
+  /** Type de séries choisi à la main. Absent : il est déduit du nom. */
+  kind?: ExerciseKind;
+  /** Note libre : réglages de la machine, prise, repères. */
+  note?: string;
 }
 
 export interface WorkoutSet {
   id: ID;
-  /** Charge en kg. `null` = pas de charge (poids du corps). */
+  /** Charge en kg : positive = charge ou lest, négative = aide, `null` = poids du corps. */
   weight: number | null;
+  /** Répétitions, ou secondes tenues pour un exercice chronométré. */
   reps: number | null;
   done: boolean;
   /** Moment où la série a été validée pendant la séance. */
   doneAt?: number;
+  /** Chrono de série en cours (exercice chronométré) : heure de départ. */
+  timerAt?: number;
 }
 
 export interface WorkoutExercise {
@@ -73,6 +88,8 @@ export interface Settings {
   keepAwake: boolean;
   theme: ThemeSetting;
   lastExportAt: number | null;
+  /** Le rappel de sauvegarde reste masqué jusqu'à cette date. */
+  backupSnoozedUntil: number | null;
 }
 
 export interface RestTimer {

@@ -1,5 +1,6 @@
 // Onglet « Exercices » : bibliothèque, puis fiche d'un exercice (records, courbe, historique).
 import { useMemo, useState } from 'react';
+import { KindRow, NoteSheet } from '../components/ExerciseOptions';
 import { useLastUsed } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
 import { type ChartPoint, LineChart } from '../components/LineChart';
@@ -16,12 +17,26 @@ import {
   Tile,
   TopBar,
 } from '../components/ui';
-import { cleanName, cx, fmtClock, fmtDate, fmtDateWeekday, fmtKg, fmtNum, fmtRelative, plural } from '../lib/format';
+import {
+  cleanName,
+  cx,
+  fmtClock,
+  fmtDate,
+  fmtDateWeekday,
+  fmtLoad,
+  fmtNum,
+  fmtRelative,
+  fmtSeconds,
+  fmtSigned,
+  plural,
+  shortSet,
+} from '../lib/format';
 import { trend } from '../lib/insights';
+import { kindOf } from '../lib/kind';
 import { muscleLabel, MUSCLES, musclesOf } from '../lib/muscles';
 import { goBack, navigate, useSheet } from '../lib/router';
 import { searchExercises } from '../lib/search';
-import { type ExerciseHistory, historyIndex, PR_LABEL } from '../lib/stats';
+import { type ExerciseHistory, historyIndex, prLabel } from '../lib/stats';
 import {
   createExercise,
   deleteExercise,
@@ -118,6 +133,14 @@ export function ExercisesScreen() {
             const hist = index.get(e.id);
             const used = lastUsed.get(e.id);
             const best = hist?.bests;
+            // Repère affiché à droite : durée, charge (ou aide) record, sinon répétitions.
+            const value = !best
+              ? null
+              : kindOf(e) === 'timed'
+                ? fmtSeconds(best.reps)
+                : best.weight !== 0
+                  ? fmtLoad(best.weight)
+                  : `${best.weightReps} reps`;
             return (
               <button key={e.id} className="card list-row" onClick={() => navigate(`/exercices/${e.id}`)}>
                 <span className="list-text">
@@ -128,8 +151,7 @@ export function ExercisesScreen() {
                       : 'Jamais réalisé'}
                   </small>
                 </span>
-                {best && best.weight > 0 && <span className="list-value">{fmtKg(best.weight)}</span>}
-                {best && best.weight === 0 && best.reps > 0 && <span className="list-value">{best.reps} reps</span>}
+                {value && <span className="list-value">{value}</span>}
                 <Icon name="chevronRight" size={18} className="muted" />
               </button>
             );
@@ -147,13 +169,27 @@ type Metric = 'weight' | 'e1rm' | 'volume' | 'maxReps' | 'totalReps';
 
 const TREND_ICON = { up: 'trendUp', down: 'trendDown', flat: 'trendFlat' } as const;
 
-const METRICS: Record<Metric, { label: string; title: string; unit: string }> = {
+interface MetricInfo {
+  label: string;
+  title: string;
+  unit: string;
+}
+
+const METRICS: Record<Metric, MetricInfo> = {
   weight: { label: 'Charge max', title: 'Charge maximale par séance', unit: 'kg' },
   e1rm: { label: '1RM estimé', title: '1RM estimé par séance', unit: 'kg' },
   volume: { label: 'Volume', title: 'Volume par séance (charge × reps)', unit: 'kg' },
   maxReps: { label: 'Reps max', title: 'Meilleure série par séance', unit: 'reps' },
   totalReps: { label: 'Reps totales', title: 'Répétitions totales par séance', unit: 'reps' },
 };
+
+/** Libellés d'une mesure, adaptés aux exercices chronométrés et assistés. */
+function metricInfo(metric: Metric, timed: boolean, aid: boolean): MetricInfo {
+  if (timed && metric === 'maxReps') return { label: 'Durée max', title: 'Meilleure série par séance', unit: 's' };
+  if (timed && metric === 'totalReps') return { label: 'Durée totale', title: 'Durée totale par séance', unit: 's' };
+  if (aid && metric === 'weight') return { label: 'Charge', title: 'Charge par séance (aide en négatif)', unit: 'kg' };
+  return METRICS[metric];
+}
 
 function metricValue(metric: Metric, s: ExerciseHistory['sessions'][number]): number {
   switch (metric) {
@@ -190,23 +226,33 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
   const hist = historyIndex(workouts).get(exercise.id);
   const sessions = hist?.sessions ?? [];
   const bests = hist?.bests;
-  const weighted = !!bests && bests.weight > 0;
+  const timed = kindOf(exercise) === 'timed';
+  const weighted = !timed && !!bests && bests.weight > 0;
+  // Des séances avec aide : la courbe de charge reste parlante, même sans charge positive.
+  const aid = !timed && sessions.some((s) => s.topWeight < 0);
 
   const menu = useSheet();
+  const noteSheet = useSheet();
   const remove = useSheet();
   const muscleSheet = useSheet();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [metricChoice, setMetric] = useState<Metric | null>(null);
-  const options: Metric[] = weighted ? ['weight', 'e1rm', 'volume'] : ['maxReps', 'totalReps'];
+  const options: Metric[] = weighted
+    ? ['weight', 'e1rm', 'volume']
+    : aid
+      ? ['weight', 'maxReps', 'totalReps']
+      : ['maxReps', 'totalReps'];
   const metric = metricChoice && options.includes(metricChoice) ? metricChoice : options[0];
+  const info = metricInfo(metric, timed, aid);
 
   const points = useMemo<ChartPoint[]>(
     () => sessions.map((s) => ({ t: s.date, v: metricValue(metric, s) })),
     [sessions, metric],
   );
-  const evolution = useMemo(() => trend(points), [points]);
-  const unit = METRICS[metric].unit;
-  const formatValue = (v: number) => `${fmtNum(v, metric === 'volume' ? 0 : 1)} ${unit}`;
+  const unit = info.unit;
+  const evolution = useMemo(() => trend(points, unit), [points, unit]);
+  const formatValue = (v: number) =>
+    unit === 's' ? fmtSeconds(v) : `${fmtSigned(v, metric === 'volume' ? 0 : 1)} ${unit}`;
 
   const rest = exercise.restSeconds ?? defaultRest;
   const setRest = (seconds: number) => setExerciseRest(exercise.id, Math.min(600, Math.max(15, seconds)));
@@ -284,8 +330,16 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
                 />
                 <Tile label="1RM estimé" value={<Kg v={bests.e1rm} digits={1} />} sub={fmtDate(bests.e1rmDate)} />
               </>
+            ) : timed && bests ? (
+              <Tile label="Record" value={fmtSeconds(bests.reps)} sub={fmtDate(bests.repsDate)} />
+            ) : bests && bests.weight < 0 ? (
+              <Tile
+                label="Aide minimale"
+                value={<Kg v={-bests.weight} />}
+                sub={`× ${bests.weightReps} · ${fmtDate(bests.weightDate)}`}
+              />
             ) : (
-              bests && <Tile label="Record" value={`${bests.reps} reps`} sub={fmtDate(bests.repsDate)} />
+              bests && <Tile label="Record" value={`${bests.weightReps} reps`} sub={fmtDate(bests.weightDate)} />
             )}
             <Tile label="Séances" value={sessions.length} sub={`depuis le ${fmtDate(sessions[0].date)}`} />
           </div>
@@ -294,11 +348,11 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
             label="Mesure affichée"
             value={metric}
             onChange={setMetric}
-            options={options.map((m) => ({ value: m, label: METRICS[m].label }))}
+            options={options.map((m) => ({ value: m, label: metricInfo(m, timed, aid).label }))}
           />
           <section className="card chart-card">
             <div className="chart-head">
-              <h2 className="chart-title">{METRICS[metric].title}</h2>
+              <h2 className="chart-title">{info.title}</h2>
               {evolution && (
                 <p className={`trend is-${evolution.dir}`}>
                   <Icon name={TREND_ICON[evolution.dir]} size={16} />
@@ -309,7 +363,7 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
             <LineChart
               points={points}
               formatValue={formatValue}
-              ariaLabel={`${METRICS[metric].title} : ${plural(points.length, 'séance')}, dernière valeur ${formatValue(points[points.length - 1].v)}`}
+              ariaLabel={`${info.title} : ${plural(points.length, 'séance')}, dernière valeur ${formatValue(points[points.length - 1].v)}`}
             />
           </section>
         </>
@@ -337,6 +391,16 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
             plusLabel="Allonger la récup de 15 secondes"
           />
         </div>
+        <KindRow exercise={exercise} />
+        <button className="row row-btn" onClick={noteSheet.open}>
+          <span className="row-text">
+            <strong>Note</strong>
+            <small className={exercise.note ? 'note-text' : undefined}>
+              {exercise.note ?? 'Réglages machine, prise, repères…'}
+            </small>
+          </span>
+          <Icon name="chevronRight" size={18} />
+        </button>
         <button className="row row-btn" onClick={muscleSheet.open}>
           <span className="row-text">
             <strong>Groupes musculaires</strong>
@@ -362,7 +426,11 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
                 <span className="hist-head">
                   <strong>{fmtDateWeekday(s.date)}</strong>
                   <small>
-                    {weighted ? `${fmtNum(s.volume, 0)} kg de volume` : `${s.totalReps} reps au total`}
+                    {weighted
+                      ? `${fmtNum(s.volume, 0)} kg de volume`
+                      : timed
+                        ? `${fmtSeconds(s.totalReps)} au total`
+                        : `${s.totalReps} reps au total`}
                   </small>
                 </span>
                 <span className="chips">
@@ -370,10 +438,10 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
                     <span
                       key={set.setId}
                       className={set.pr ? 'chip is-pr' : 'chip'}
-                      title={set.pr ? PR_LABEL[set.pr] : undefined}
+                      title={set.pr ? prLabel(set.pr, set.weight, timed) : undefined}
                     >
                       {set.pr && <Icon name="trophy" size={13} />}
-                      {set.weight > 0 ? `${fmtNum(set.weight)} × ${set.reps}` : `${set.reps} reps`}
+                      {shortSet(set.weight, set.reps, timed)}
                     </span>
                   ))}
                 </span>
@@ -410,6 +478,8 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
           </button>
         </div>
       </Sheet>
+
+      <NoteSheet sheet={noteSheet} exercise={exercise} />
 
       <Sheet sheet={menu} title={exercise.name}>
         <div className="sheet-body">

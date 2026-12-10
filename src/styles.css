@@ -117,7 +117,8 @@ ul {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -580,6 +581,61 @@ button.card:active,
   padding: 8px 4px;
 }
 
+/* Type de séries : le choix passe sous le libellé. */
+.kind-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.kind-row .row-text {
+  flex: none;
+}
+
+.note-form {
+  flex: 1;
+  overflow-y: auto;
+}
+
+/* Rappel de sauvegarde sur l'accueil */
+.backup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 12px;
+}
+
+.backup-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.backup-text .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-text);
+}
+
+.backup-text p {
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.backup-text strong {
+  display: block;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.backup-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .group {
   overflow: hidden;
 }
@@ -715,6 +771,25 @@ button.card:active,
   border-color: var(--accent);
 }
 
+.text-area {
+  display: block;
+  width: 100%;
+  min-height: 136px;
+  padding: 12px 14px;
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  outline: none;
+  resize: none;
+  background: var(--surface-2);
+  font-size: 17px;
+  line-height: 1.45;
+}
+
+.text-area:focus {
+  border-color: var(--accent);
+}
+
+.text-area::placeholder,
 .text-input::placeholder,
 .search-field input::placeholder,
 .set-input::placeholder,
@@ -1055,6 +1130,41 @@ button.card:active,
   font-size: 13px;
 }
 
+/* Note de l'exercice (réglages machine) : lisible d'un coup d'œil avant de s'installer. */
+.ex-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  margin-bottom: 3px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.ex-note .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-3);
+}
+
+.ex-note span,
+.note-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ex-note span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
 .ex-target {
   display: flex;
   align-items: center;
@@ -1147,6 +1257,38 @@ button.card:active,
   background: var(--bg);
 }
 
+/* Chrono d'une série chronométrée : prend la place de la colonne « Précédent ». */
+.set-timer {
+  min-width: 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.set-timer .icon {
+  flex: none;
+}
+
+.set-timer.is-on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.set-timer.is-reached {
+  background: var(--ok);
+  color: var(--ok-ink);
+}
+
 .set-check {
   width: 48px;
   height: 44px;
@@ -1229,6 +1371,62 @@ button.card:active,
   padding: 0 2px;
   color: var(--text-2);
   font-size: 14px;
+}
+
+/* Bilan d'une séance : l'icône porte la couleur, le texte reste à l'encre. */
+.review {
+  padding: 14px 14px 6px;
+}
+
+.review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+}
+
+.review-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+}
+
+.review-row + .review-row {
+  border-top: 1px solid var(--line);
+}
+
+.review-row .icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.review-row.is-up .icon {
+  color: var(--ok);
+}
+
+.review-row.is-down .icon {
+  color: var(--danger);
+}
+
+.review-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.review-text {
+  flex: none;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Chrono de récup ---------- */

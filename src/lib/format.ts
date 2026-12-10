@@ -19,6 +19,12 @@ export function fmtNum(n: number, maxDigits = 2): string {
 
 export const fmtKg = (n: number, maxDigits = 2) => `${fmtNum(n, maxDigits)} kg`;
 
+/** Nombre signé avec un vrai signe moins : "−20". */
+export const fmtSigned = (n: number, maxDigits = 2) => (n < 0 ? `−${fmtNum(-n, maxDigits)}` : fmtNum(n, maxDigits));
+
+/** Charge d'une série : "62,5 kg", ou "−20 kg" quand c'est une aide. */
+export const fmtLoad = (kg: number) => `${fmtSigned(kg)} kg`;
+
 /** Valeur telle qu'affichée dans un champ de saisie (virgule décimale). */
 export function fmtInput(n: number | null | undefined): string {
   return n == null ? '' : String(n).replace('.', ',');
@@ -42,6 +48,9 @@ export function fmtClock(totalSeconds: number): string {
   const ss = String(s % 60).padStart(2, '0');
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
+
+/** Durée d'une série : "45 s", puis "1:30" à partir d'une minute. */
+export const fmtSeconds = (s: number) => (s < 60 ? `${Math.round(s)} s` : fmtClock(s));
 
 /** "42 min", "1 h 05" */
 export function fmtDuration(ms: number): string {
@@ -126,3 +135,19 @@ export function cleanName(s: string): string {
 }
 
 export const plural = (n: number, one: string, many: string = one + 's') => `${n} ${n > 1 ? many : one}`;
+
+// ---------- Séries ----------
+
+/** "60 kg × 10", "−20 kg × 8" avec une aide, "10 reps" sans charge, "45 s" pour une série chronométrée. */
+export function describeSet(weight: number | null, reps: number | null, timed = false): string {
+  const r = reps ?? 0;
+  if (timed) return weight ? `${fmtLoad(weight)} × ${fmtSeconds(r)}` : fmtSeconds(r);
+  return weight ? `${fmtLoad(weight)} × ${r}` : `${r} reps`;
+}
+
+/** Forme courte, sans unité de charge : "60 × 10". */
+export function shortSet(weight: number | null, reps: number, timed = false): string {
+  const qty = timed ? fmtSeconds(reps) : String(reps);
+  if (weight) return `${fmtSigned(weight)} × ${qty}`;
+  return timed ? qty : `${qty} reps`;
+}

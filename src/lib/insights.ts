@@ -1,9 +1,9 @@
 // Repères de progression calculés à partir de l'historique :
-// objectif du jour, tendance, régularité et repos par groupe musculaire.
-import { daysAgo, fmtKg, fmtNum, plural } from './format';
+// objectif du jour, tendance, bilan de séance, régularité et repos par groupe musculaire.
+import { daysAgo, fmtKg, fmtNum, fmtSeconds, plural } from './format';
 import { MUSCLES, muscleLabel, musclesOf } from './muscles';
 import type { ExerciseHistory, ExerciseSession } from './stats';
-import type { Exercise, MuscleId, Workout } from './types';
+import type { Exercise, ExerciseKind, ID, MuscleId, Workout } from './types';
 
 const DAY = 86_400_000;
 
@@ -19,13 +19,15 @@ export interface Target {
 const DEFAULT_CEILING = 12;
 /** Au-delà, l'écart entre deux charges n'est pas un palier : on ne propose pas de chiffre. */
 const MAX_STEP = 10;
+/** Secondes à gagner d'une séance à l'autre sur un exercice chronométré. */
+const TIMED_STEP = 5;
 
 /** Répétitions des séries « de travail » : celles à la charge la plus lourde de la séance. */
 const workReps = (s: ExerciseSession): number[] => s.sets.filter((x) => x.weight === s.topWeight).map((x) => x.reps);
 
-/** Palier habituel entre deux charges, d'après celles déjà utilisées. */
-function weightStep(sessions: ExerciseSession[]): number | null {
-  const tops = [...new Set(sessions.map((s) => s.topWeight).filter((w) => w > 0))].sort((a, b) => a - b);
+/** Palier habituel entre deux charges (ou entre deux aides), d'après celles déjà utilisées. */
+function weightStep(sessions: ExerciseSession[], aid: boolean): number | null {
+  const tops = [...new Set(sessions.map((s) => s.topWeight).filter((w) => (aid ? w < 0 : w > 0)))].sort((a, b) => a - b);
   let step = Infinity;
   for (let i = 1; i < tops.length; i++) step = Math.min(step, tops[i] - tops[i - 1]);
   return step <= MAX_STEP ? Math.round(step * 100) / 100 : null;
@@ -35,24 +37,41 @@ function weightStep(sessions: ExerciseSession[]): number | null {
  * Objectif proposé pour la séance du jour, selon la progression classique :
  * gagner des répétitions à charge égale, puis monter la charge.
  * Le seuil de reps est celui auquel la charge a été montée la dernière fois.
+ *
+ * Avec une aide (charge négative), « monter la charge » revient à réduire l'aide.
+ * Pour un exercice chronométré, on vise 5 secondes de plus que la meilleure série.
  */
-export function nextTarget(hist: ExerciseHistory | undefined): Target | null {
+export function nextTarget(hist: ExerciseHistory | undefined, kind: ExerciseKind = 'reps'): Target | null {
   const sessions = hist?.sessions ?? [];
   const last = sessions[sessions.length - 1];
   if (!last) return null;
   const weight = last.topWeight;
-  if (weight <= 0) return { kind: 'reps', text: 'une rep de plus' };
+
+  if (kind === 'timed') {
+    const goal = fmtSeconds(Math.max(...workReps(last)) + TIMED_STEP);
+    return { kind: 'reps', text: weight > 0 ? `tenir ${goal} à ${fmtKg(weight)}` : `tenir ${goal}` };
+  }
+  if (weight === 0) return { kind: 'reps', text: 'une rep de plus' };
 
   let ceiling = DEFAULT_CEILING;
   for (let i = sessions.length - 2; i >= 0; i--) {
-    if (sessions[i].topWeight > 0 && sessions[i + 1].topWeight > sessions[i].topWeight) {
+    if (sessions[i].topWeight !== 0 && sessions[i + 1].topWeight > sessions[i].topWeight) {
       ceiling = Math.min(...workReps(sessions[i]));
       break;
     }
   }
+  const atCeiling = Math.min(...workReps(last)) >= ceiling;
 
-  if (Math.min(...workReps(last)) >= ceiling) {
-    const step = weightStep(sessions);
+  if (weight < 0) {
+    if (!atCeiling) return { kind: 'reps', text: `une rep de plus avec ${fmtKg(-weight)} d’aide` };
+    const step = weightStep(sessions, true);
+    if (!step) return { kind: 'weight', text: 'réduire l’aide' };
+    const next = Math.round((weight + step) * 100) / 100;
+    return { kind: 'weight', text: next >= 0 ? 'essayer sans aide' : `réduire l’aide à ${fmtKg(-next)}` };
+  }
+
+  if (atCeiling) {
+    const step = weightStep(sessions, false);
     return { kind: 'weight', text: step ? `passer à ${fmtKg(weight + step)}` : 'monter la charge' };
   }
   return { kind: 'reps', text: `une rep de plus à ${fmtKg(weight)}` };
@@ -71,14 +90,16 @@ const TREND_WINDOW = 27 * DAY;
 /**
  * Évolution de la dernière valeur par rapport à celle d'il y a environ 4 semaines
  * (ou à la première, si l'historique est plus court). `points` : dates croissantes.
+ *
+ * L'évolution est donnée en pourcentage. Quand une des deux valeurs n'est pas positive
+ * (une aide est une charge négative), elle est donnée en écart, dans l'unité `unit`.
  */
-export function trend(points: { t: number; v: number }[]): Trend | null {
+export function trend(points: { t: number; v: number }[], unit?: string): Trend | null {
   const n = points.length;
   if (n < 3) return null;
   const last = points[n - 1];
-  if (last.v <= 0) return null;
 
-  const same = (v: number) => Math.abs(v - last.v) <= last.v * 0.005;
+  const same = (v: number) => Math.abs(v - last.v) <= Math.abs(last.v) * 0.005;
   let run = 1;
   while (run < n && same(points[n - 1 - run].v)) run++;
   if (run >= 3) return { dir: 'flat', label: `Stable depuis ${run} séances` };
@@ -90,14 +111,83 @@ export function trend(points: { t: number; v: number }[]): Trend | null {
       break;
     }
   }
-  if (ref.v <= 0) return null;
 
   const days = Math.max(1, Math.round((last.t - ref.t) / DAY));
   const span = days < 14 ? `en ${plural(days, 'jour')}` : `en ${Math.round(days / 7)} semaines`;
+
+  if (last.v <= 0 || ref.v <= 0) {
+    if (!unit) return null;
+    const delta = last.v - ref.v;
+    if (Math.abs(delta) < 0.005) return { dir: 'flat', label: `Stable ${span}` };
+    const gap = `${fmtNum(Math.abs(delta), 1)} ${unit} ${span}`;
+    return delta > 0 ? { dir: 'up', label: `+${gap}` } : { dir: 'down', label: `−${gap}` };
+  }
+
   const pct = ((last.v - ref.v) / ref.v) * 100;
   if (Math.abs(pct) < 1) return { dir: 'flat', label: `Stable ${span}` };
   const shown = fmtNum(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0);
   return pct > 0 ? { dir: 'up', label: `+${shown} % ${span}` } : { dir: 'down', label: `−${shown} % ${span}` };
+}
+
+// ---------- Bilan de séance ----------
+
+export interface Delta {
+  /** `new` : l'exercice n'avait jamais été réalisé. */
+  dir: 'up' | 'down' | 'flat' | 'new';
+  text: string;
+}
+
+const withSign = (d: number, text: string) => `${d > 0 ? '+' : '−'}${text}`;
+
+/**
+ * Compare ce qui a été fait sur un exercice à la séance précédente du même exercice :
+ * d'abord la charge la plus lourde, puis la meilleure série à cette charge, puis le total.
+ */
+export function sessionDelta(curr: ExerciseSession, prev: ExerciseSession | undefined, timed = false): Delta {
+  if (!prev) return { dir: 'new', text: 'Première fois' };
+
+  const dw = Math.round((curr.topWeight - prev.topWeight) * 100) / 100;
+  if (dw !== 0) {
+    const dir = dw > 0 ? 'up' : 'down';
+    // Entre deux séances sans charge positive, l'écart est une aide en moins ou en plus.
+    if (curr.topWeight <= 0 && prev.topWeight <= 0) {
+      if (curr.topWeight === 0) return { dir, text: 'Sans aide' };
+      return { dir, text: `${fmtKg(Math.abs(dw))} d’aide en ${dw > 0 ? 'moins' : 'plus'}` };
+    }
+    return { dir, text: withSign(dw, fmtKg(Math.abs(dw))) };
+  }
+
+  const qty = (d: number) => withSign(d, timed ? fmtSeconds(Math.abs(d)) : plural(Math.abs(d), 'rep'));
+  const best = Math.max(...workReps(curr)) - Math.max(...workReps(prev));
+  if (best !== 0) return { dir: best > 0 ? 'up' : 'down', text: qty(best) };
+  const total = curr.totalReps - prev.totalReps;
+  if (total !== 0) return { dir: total > 0 ? 'up' : 'down', text: `${qty(total)} au total` };
+  return { dir: 'flat', text: 'Identique' };
+}
+
+export interface ReviewRow {
+  exerciseId: ID;
+  delta: Delta;
+}
+
+/** Bilan d'une séance enregistrée : une ligne par exercice, dans l'ordre de la séance. */
+export function sessionReview(
+  w: Workout,
+  index: Map<ID, ExerciseHistory>,
+  isTimed: (exerciseId: ID) => boolean = () => false,
+): ReviewRow[] {
+  const rows: ReviewRow[] = [];
+  const seen = new Set<ID>();
+  for (const entry of w.exercises) {
+    if (seen.has(entry.exerciseId)) continue;
+    seen.add(entry.exerciseId);
+    const sessions = index.get(entry.exerciseId)?.sessions ?? [];
+    const i = sessions.findIndex((s) => s.workoutId === w.id);
+    if (i < 0) continue;
+    const delta = sessionDelta(sessions[i], sessions[i - 1], isTimed(entry.exerciseId));
+    rows.push({ exerciseId: entry.exerciseId, delta });
+  }
+  return rows;
 }
 
 // ---------- Régularité ----------

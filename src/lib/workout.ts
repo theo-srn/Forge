@@ -2,19 +2,50 @@
 // comme pour la modification d'une séance passée.
 import { uid } from './format';
 import type { ExerciseHistory } from './stats';
-import type { ID, Workout, WorkoutExercise, WorkoutSet } from './types';
+import type { ExerciseKind, ID, Workout, WorkoutExercise, WorkoutSet } from './types';
 
 export function newSet(weight: number | null = null, reps: number | null = null): WorkoutSet {
   return { id: uid(), weight, reps, done: false };
 }
 
-/** Nouvel exercice dans une séance, pré-rempli avec les séries de la dernière fois. */
-export function buildEntry(exerciseId: ID, hist?: ExerciseHistory): WorkoutExercise {
+/**
+ * Nouvel exercice dans une séance, pré-rempli avec les séries de la dernière fois.
+ * Un exercice assisté ne reprend que les aides, les autres que les charges :
+ * après un changement de type, on repart au poids du corps.
+ */
+export function buildEntry(exerciseId: ID, hist?: ExerciseHistory, kind: ExerciseKind = 'reps'): WorkoutExercise {
   const last = hist?.sessions[hist.sessions.length - 1];
+  const keep = (weight: number) => (kind === 'assisted' ? weight < 0 : weight > 0);
   const sets = last?.sets.length
-    ? last.sets.map((s) => newSet(s.weight > 0 ? s.weight : null, s.reps))
+    ? last.sets.map((s) => newSet(keep(s.weight) ? s.weight : null, s.reps))
     : [newSet()];
   return { id: uid(), exerciseId, sets };
+}
+
+/** Nombre de séries d'un exercice saisies avec une charge positive. */
+export function countLoadedSets(workouts: Workout[], exerciseId: ID): number {
+  let n = 0;
+  for (const w of workouts) {
+    for (const e of w.exercises) {
+      if (e.exerciseId !== exerciseId) continue;
+      for (const s of e.sets) if ((s.weight ?? 0) > 0) n += 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * Compte comme une aide (charge négative) les charges positives d'un exercice.
+ * Renvoie la séance telle quelle si rien ne change.
+ */
+export function weightsAsAid(w: Workout, exerciseId: ID): Workout {
+  let changed = false;
+  const exercises = w.exercises.map((e) => {
+    if (e.exerciseId !== exerciseId || !e.sets.some((s) => (s.weight ?? 0) > 0)) return e;
+    changed = true;
+    return { ...e, sets: e.sets.map((s) => (s.weight && s.weight > 0 ? { ...s, weight: -s.weight } : s)) };
+  });
+  return changed ? { ...w, exercises } : w;
 }
 
 function mapEntry(w: Workout, entryId: ID, fn: (e: WorkoutExercise) => WorkoutExercise): Workout {
@@ -66,6 +97,20 @@ export function moveEntry(w: Workout, entryId: ID, dir: -1 | 1): Workout {
   return { ...w, exercises };
 }
 
+/**
+ * Retire l'aide pré-remplie des séries pas encore validées d'un exercice
+ * (il vient de quitter le type « assisté »). Renvoie la séance telle quelle si rien ne change.
+ */
+export function clearPendingAid(w: Workout, exerciseId: ID): Workout {
+  let changed = false;
+  const exercises = w.exercises.map((e) => {
+    if (e.exerciseId !== exerciseId || !e.sets.some((s) => !s.done && (s.weight ?? 0) < 0)) return e;
+    changed = true;
+    return { ...e, sets: e.sets.map((s) => (!s.done && (s.weight ?? 0) < 0 ? { ...s, weight: null } : s)) };
+  });
+  return changed ? { ...w, exercises } : w;
+}
+
 const hasReps = (s: WorkoutSet) => !!s.reps && s.reps > 0;
 
 /** Séries renseignées mais pas encore cochées. */
@@ -99,7 +144,7 @@ export function finalize(w: Workout, includeUnchecked: boolean, now: number): Wo
   for (const e of w.exercises) {
     const sets = e.sets
       .filter((s) => hasReps(s) && (s.done || includeUnchecked))
-      .map((s) => ({ ...s, weight: s.weight && s.weight > 0 ? s.weight : null, done: true }));
+      .map(({ timerAt: _timer, ...s }) => ({ ...s, weight: s.weight ? s.weight : null, done: true }));
     if (sets.length) exercises.push({ ...e, sets });
   }
   if (!exercises.length) return null;

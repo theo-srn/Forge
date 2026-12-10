@@ -3,14 +3,24 @@ import type { ID, Workout, WorkoutExercise } from './types';
 /** Type de record battu par une série. */
 export type PRKind = 'weight' | 'e1rm' | 'reps';
 
-export const PR_LABEL: Record<PRKind, string> = {
+const PR_LABEL: Record<PRKind, string> = {
   weight: 'Record de charge',
   e1rm: 'Record de 1RM estimé',
   reps: 'Record de répétitions',
 };
 
+/** Libellé d'un record, selon la charge de la série (aide, poids du corps, charge) et le type d'exercice. */
+export function prLabel(pr: PRKind, weight: number, timed = false): string {
+  // Chronométré : hors record de charge, c'est toujours la durée tenue qui progresse.
+  if (timed && pr !== 'weight') return 'Record de durée';
+  if (pr === 'weight' && weight < 0) return 'Record : aide réduite';
+  if (pr === 'weight' && weight === 0) return 'Record : sans aide';
+  return PR_LABEL[pr];
+}
+
 export interface SetStat {
   setId: ID;
+  /** Charge signée : négative = aide, 0 = poids du corps. */
   weight: number;
   reps: number;
   e1rm: number;
@@ -22,16 +32,19 @@ export interface ExerciseSession {
   workoutId: ID;
   date: number;
   sets: SetStat[];
+  /** Charge la plus élevée de la séance (signée : −10 vaut mieux que −20). */
   topWeight: number;
   bestE1rm: number;
+  /** Charge × reps, sur les charges positives uniquement. */
   volume: number;
   totalReps: number;
   maxReps: number;
 }
 
 export interface Bests {
+  /** Charge record, signée : la moins négative pour un exercice assisté, 0 au poids du corps. */
   weight: number;
-  /** Répétitions réalisées à la charge record. */
+  /** Meilleur nombre de répétitions à la charge record. */
   weightReps: number;
   weightDate: number;
   e1rm: number;
@@ -54,6 +67,7 @@ export function epley(weight: number, reps: number): number {
 
 interface Running {
   weight: number;
+  weightReps: number;
   e1rm: number;
   reps: number;
 }
@@ -61,26 +75,32 @@ interface Running {
 /**
  * Dit si une série bat un record, puis met à jour les meilleurs en cours.
  * `hasPast` : il existe au moins une séance antérieure — sinon tout serait un record.
+ *
+ * Les charges sont comparées avec leur signe : passer de 20 à 15 kg d'aide (−20 → −15),
+ * puis au poids du corps (0), puis à du lest, sont autant de records de charge.
  */
 function judge(weight: number, reps: number, run: Running, hasPast: boolean): PRKind | null {
   const est = epley(weight, reps);
   let pr: PRKind | null = null;
   if (hasPast) {
-    if (weight > 0) {
-      if (weight > run.weight) pr = 'weight';
-      else if (est > run.e1rm + 1e-6) pr = 'e1rm';
-    } else if (run.weight === 0 && reps > run.reps) {
-      pr = 'reps';
-    }
+    if (weight > run.weight) pr = 'weight';
+    else if (weight > 0 && est > run.e1rm + 1e-6) pr = 'e1rm';
+    // Sans charge positive, pas de 1RM : on compte les reps à la meilleure charge atteinte.
+    else if (weight <= 0 && weight === run.weight && reps > run.weightReps) pr = 'reps';
   }
-  run.weight = Math.max(run.weight, weight);
+  if (weight > run.weight) {
+    run.weight = weight;
+    run.weightReps = reps;
+  } else if (weight === run.weight) {
+    run.weightReps = Math.max(run.weightReps, reps);
+  }
   run.e1rm = Math.max(run.e1rm, est);
   run.reps = Math.max(run.reps, reps);
   return pr;
 }
 
 const emptyBests = (): Bests => ({
-  weight: 0,
+  weight: -Infinity,
   weightReps: 0,
   weightDate: 0,
   e1rm: 0,
@@ -105,7 +125,7 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
     for (const entry of w.exercises) {
       for (const s of entry.sets) {
         if (!s.done || !s.reps || s.reps <= 0) continue;
-        const weight = s.weight && s.weight > 0 ? s.weight : 0;
+        const weight = s.weight ?? 0;
 
         let hist = index.get(entry.exerciseId);
         if (!hist) {
@@ -118,7 +138,7 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
             workoutId: w.id,
             date: w.startedAt,
             sets: [],
-            topWeight: 0,
+            topWeight: -Infinity,
             bestE1rm: 0,
             volume: 0,
             totalReps: 0,
@@ -131,11 +151,8 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
 
         const b = hist.bests;
         const est = epley(weight, s.reps);
-        // Dates et reps associées aux records, relevées avant que `judge` ne mette à jour les valeurs.
-        if (weight > 0 && (weight > b.weight || (weight === b.weight && s.reps > b.weightReps))) {
-          b.weightReps = s.reps;
-          b.weightDate = w.startedAt;
-        }
+        // Dates des records, relevées avant que `judge` ne mette à jour les valeurs.
+        if (weight > b.weight || (weight === b.weight && s.reps > b.weightReps)) b.weightDate = w.startedAt;
         if (est > b.e1rm) b.e1rmDate = w.startedAt;
         if (s.reps > b.reps) b.repsDate = w.startedAt;
         const pr = judge(weight, s.reps, b, cur.hasPast);
@@ -144,7 +161,7 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
         session.sets.push({ setId: s.id, weight, reps: s.reps, e1rm: est, pr });
         session.topWeight = Math.max(session.topWeight, weight);
         session.bestE1rm = Math.max(session.bestE1rm, est);
-        session.volume += weight * s.reps;
+        session.volume += Math.max(0, weight) * s.reps;
         session.totalReps += s.reps;
         session.maxReps = Math.max(session.maxReps, s.reps);
       }
@@ -158,10 +175,11 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
 export function liveFlags(entry: WorkoutExercise, hist: ExerciseHistory | undefined): Map<ID, PRKind> {
   const flags = new Map<ID, PRKind>();
   if (!hist || hist.sessions.length === 0) return flags;
-  const run: Running = { weight: hist.bests.weight, e1rm: hist.bests.e1rm, reps: hist.bests.reps };
+  const { weight, weightReps, e1rm, reps } = hist.bests;
+  const run: Running = { weight, weightReps, e1rm, reps };
   for (const s of entry.sets) {
     if (!s.done || !s.reps || s.reps <= 0) continue;
-    const pr = judge(s.weight && s.weight > 0 ? s.weight : 0, s.reps, run, true);
+    const pr = judge(s.weight ?? 0, s.reps, run, true);
     if (pr) flags.set(s.id, pr);
   }
   return flags;
@@ -198,7 +216,7 @@ export function summarize(w: Workout): WorkoutSummary {
       any = true;
       out.sets += 1;
       out.reps += s.reps;
-      out.volume += (s.weight ?? 0) * s.reps;
+      out.volume += Math.max(0, s.weight ?? 0) * s.reps;
     }
     if (any) out.exercises += 1;
   }

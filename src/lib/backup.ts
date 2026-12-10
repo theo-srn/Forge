@@ -1,5 +1,6 @@
 // Sauvegarde et restauration des données sous forme de fichier JSON.
 import { isoDate } from './format';
+import { isKind } from './kind';
 import { isMuscleId } from './muscles';
 import type { AppState, BodyWeight, Exercise, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
 
@@ -26,6 +27,9 @@ export function makeBackup(state: AppState): Backup {
     settings: state.settings,
   };
 }
+
+/** Longueur maximale de la note d'un exercice. */
+export const NOTE_MAX = 300;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -68,6 +72,8 @@ function readExercise(v: unknown): Exercise | null {
     createdAt: isNum(v.createdAt) ? v.createdAt : Date.now(),
     ...(isNum(v.restSeconds) ? { restSeconds: v.restSeconds } : {}),
     ...(Array.isArray(v.muscles) ? { muscles: v.muscles.filter(isMuscleId) } : {}),
+    ...(isKind(v.kind) ? { kind: v.kind } : {}),
+    ...(isStr(v.note) && v.note.trim() ? { note: v.note.trim().slice(0, NOTE_MAX) } : {}),
   };
 }
 
@@ -113,6 +119,41 @@ export function parseBackup(text: string): Backup {
     templates: list(raw.templates).map(readTemplate).filter(not),
     settings: readSettings(raw.settings),
   };
+}
+
+// ---------- Rappel de sauvegarde ----------
+
+const DAY = 86_400_000;
+/** En dessous, il n'y a pas encore grand-chose à perdre. */
+const REMIND_FROM_WORKOUTS = 3;
+const REMIND_AFTER_DAYS = 30;
+/** Durée pendant laquelle « Plus tard » masque le rappel. */
+export const SNOOZE_MS = 7 * DAY;
+
+export interface BackupReminder {
+  /** Jours écoulés depuis la dernière sauvegarde, ou `null` s'il n'y en a jamais eu. */
+  days: number | null;
+  /** Séances qui ne figurent dans aucune sauvegarde. */
+  unsaved: number;
+}
+
+/**
+ * Dit s'il est temps de proposer une sauvegarde : jamais faite, ou vieille de plus de 30 jours
+ * alors que de nouvelles séances ont été enregistrées depuis.
+ */
+export function backupReminder(
+  settings: Pick<Settings, 'lastExportAt' | 'backupSnoozedUntil'>,
+  workouts: Workout[],
+  now: number = Date.now(),
+): BackupReminder | null {
+  if (workouts.length < REMIND_FROM_WORKOUTS) return null;
+  if (settings.backupSnoozedUntil && now < settings.backupSnoozedUntil) return null;
+  const last = settings.lastExportAt;
+  if (!last) return { days: null, unsaved: workouts.length };
+  const days = Math.floor((now - last) / DAY);
+  if (days < REMIND_AFTER_DAYS) return null;
+  const unsaved = workouts.filter((w) => w.startedAt > last).length;
+  return unsaved ? { days, unsaved } : null;
 }
 
 /**

@@ -1,12 +1,23 @@
 // État de l'application : tout est chargé en mémoire au démarrage,
 // et chaque modification est répercutée dans IndexedDB.
 import { useSyncExternalStore } from 'react';
-import type { Backup } from './backup';
+import { type Backup, NOTE_MAX } from './backup';
 import * as db from './db';
 import { cleanName, norm, uid } from './format';
+import { guessKind, kindOf } from './kind';
 import { historyIndex } from './stats';
-import type { AppState, BodyWeight, Exercise, ID, MuscleId, Settings, Template, Workout } from './types';
-import { buildEntry, finalize } from './workout';
+import type {
+  AppState,
+  BodyWeight,
+  Exercise,
+  ExerciseKind,
+  ID,
+  MuscleId,
+  Settings,
+  Template,
+  Workout,
+} from './types';
+import { buildEntry, clearPendingAid, countLoadedSets, finalize, weightsAsAid } from './workout';
 
 export const DEFAULT_SETTINGS: Settings = {
   restSeconds: 90,
@@ -15,6 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keepAwake: true,
   theme: 'dark',
   lastExportAt: null,
+  backupSnoozedUntil: null,
 };
 
 let state: AppState = {
@@ -125,7 +137,9 @@ export function createExercise(rawName: string): Exercise | null {
   if (!name) return null;
   const existing = findExerciseByName(name);
   if (existing) return existing;
-  const exercise: Exercise = { id: uid(), name, createdAt: Date.now() };
+  // « Tractions assistées », « Gainage » : le type de séries est proposé d'après le nom.
+  const kind = guessKind(name);
+  const exercise: Exercise = { id: uid(), name, createdAt: Date.now(), ...(kind !== 'reps' ? { kind } : {}) };
   commit({ exercises: [...state.exercises, exercise] });
   return exercise;
 }
@@ -162,6 +176,39 @@ export function setExerciseMuscles(id: ID, muscles: MuscleId[] | undefined) {
   });
 }
 
+/**
+ * Change le type de séries. Passer en « assisté » compte comme une aide les charges déjà
+ * enregistrées pour cet exercice (20 kg devient −20 kg) : c'est définitif.
+ */
+export function setExerciseKind(id: ID, kind: ExerciseKind) {
+  const patch: Partial<AppState> = { exercises: state.exercises.map((e) => (e.id === id ? { ...e, kind } : e)) };
+  if (kind === 'assisted') {
+    const workouts = state.workouts.map((w) => weightsAsAid(w, id));
+    if (workouts.some((w, i) => w !== state.workouts[i])) patch.workouts = workouts;
+    if (state.active) patch.active = weightsAsAid(state.active, id);
+  } else if (state.active) {
+    patch.active = clearPendingAid(state.active, id);
+  }
+  commit(patch);
+}
+
+/** Séries de cet exercice saisies avec une charge positive, séance en cours comprise. */
+export function loadedSetCount(id: ID): number {
+  return countLoadedSets(state.active ? [...state.workouts, state.active] : state.workouts, id);
+}
+
+/** Note libre de l'exercice (réglages machine, prise…). Une note vide la supprime. */
+export function setExerciseNote(id: ID, raw: string) {
+  const note = raw.trim().slice(0, NOTE_MAX);
+  commit({
+    exercises: state.exercises.map((e) => {
+      if (e.id !== id) return e;
+      const { note: _drop, ...rest } = e;
+      return note ? { ...rest, note } : rest;
+    }),
+  });
+}
+
 /** Supprime l'exercice et tout son historique. */
 export function deleteExercise(id: ID) {
   const strip = (w: Workout): Workout => {
@@ -184,10 +231,10 @@ export function startWorkout(templateId?: ID) {
   if (state.active) return;
   const template = templateId ? state.templates.find((t) => t.id === templateId) : undefined;
   const index = historyIndex(state.workouts);
-  const known = new Set(state.exercises.map((e) => e.id));
+  const byId = new Map(state.exercises.map((e) => [e.id, e]));
   const exercises = (template?.exerciseIds ?? [])
-    .filter((id) => known.has(id))
-    .map((id) => buildEntry(id, index.get(id)));
+    .filter((id) => byId.has(id))
+    .map((id) => buildEntry(id, index.get(id), kindOf(byId.get(id))));
   const active: Workout = {
     id: uid(),
     name: template?.name ?? '',
@@ -206,7 +253,8 @@ export function updateActive(next: Workout) {
 export function addExerciseToActive(exerciseId: ID) {
   const active = state.active;
   if (!active) return;
-  const entry = buildEntry(exerciseId, historyIndex(state.workouts).get(exerciseId));
+  const kind = kindOf(state.exercises.find((e) => e.id === exerciseId));
+  const entry = buildEntry(exerciseId, historyIndex(state.workouts).get(exerciseId), kind);
   commit({ active: { ...active, exercises: [...active.exercises, entry] } });
 }
 
@@ -294,7 +342,8 @@ export function restoreBackup(backup: Backup) {
     workouts: [...backup.workouts].sort(byStart),
     bodyweights: [...backup.bodyweights].sort(byDate),
     templates: backup.templates,
-    settings: { ...DEFAULT_SETTINGS, ...backup.settings, lastExportAt: state.settings.lastExportAt },
+    // Les données restaurées figurent dans ce fichier : il tient lieu de dernière sauvegarde.
+    settings: { ...DEFAULT_SETTINGS, ...backup.settings, lastExportAt: backup.exportedAt },
     active: null,
     rest: null,
   });
@@ -308,6 +357,6 @@ export function eraseEverything() {
     templates: [],
     active: null,
     rest: null,
-    settings: { ...state.settings, lastExportAt: null },
+    settings: { ...state.settings, lastExportAt: null, backupSnoozedUntil: null },
   });
 }

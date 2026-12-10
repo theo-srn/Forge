@@ -7,6 +7,8 @@ import { ConfirmSheet, IconButton, Kg, Screen, Sheet, SheetAction, Tile, Toggle,
 import { WeekBars } from '../components/WeekBars';
 import { WorkoutEditor } from '../components/WorkoutEditor';
 import { WorkoutRow } from '../components/WorkoutRow';
+import { backupReminder, SNOOZE_MS } from '../lib/backup';
+import { exportNow } from '../lib/export';
 import { daysAgo, fmtClock, fmtDuration, fmtNum, fmtRelative, fmtTime, plural } from '../lib/format';
 import { useNow } from '../lib/hooks';
 import { muscleTimeline, weeklyAverage, weeklyCounts } from '../lib/insights';
@@ -18,6 +20,7 @@ import {
   finishWorkout,
   startWorkout,
   updateActive,
+  updateSettings,
   useStore,
 } from '../lib/store';
 import { toast } from '../lib/toast';
@@ -35,6 +38,7 @@ function Home() {
   const workouts = useStore((s) => s.workouts);
   const templates = useStore((s) => s.templates);
   const exercises = useStore((s) => s.exercises);
+  const settings = useStore((s) => s.settings);
   const names = useMemo(() => new Map(exercises.map((e) => [e.id, e.name])), [exercises]);
 
   const last = workouts[workouts.length - 1];
@@ -50,6 +54,7 @@ function Home() {
   const weeks = useMemo(() => weeklyCounts(workouts, 8, now), [workouts, now]);
   const average = weeklyAverage(weeks, workouts[0]?.startedAt);
   const timeline = useMemo(() => muscleTimeline(workouts, exercises, 14, now), [workouts, exercises, now]);
+  const reminder = useMemo(() => backupReminder(settings, workouts, now), [settings, workouts, now]);
 
   return (
     <Screen
@@ -73,6 +78,28 @@ function Home() {
           Démarrer une séance
         </button>
       </div>
+
+      {reminder && (
+        <div className="card backup-card">
+          <div className="backup-text">
+            <Icon name="download" size={22} />
+            <p>
+              <strong>Pense à sauvegarder</strong>
+              {reminder.days === null
+                ? `Tes ${reminder.unsaved} séances ne sont enregistrées que sur ce téléphone.`
+                : `Dernière sauvegarde il y a ${reminder.days} jours : ${plural(reminder.unsaved, 'séance')} depuis.`}
+            </p>
+          </div>
+          <div className="backup-actions">
+            <button className="btn btn-ghost btn-sm" onClick={() => updateSettings({ backupSnoozedUntil: Date.now() + SNOOZE_MS })}>
+              Plus tard
+            </button>
+            <button className="btn btn-primary btn-sm" onClick={() => void exportNow()}>
+              Sauvegarder
+            </button>
+          </div>
+        </div>
+      )}
 
       <section className="section">
         <header className="section-head">

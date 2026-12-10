@@ -1,12 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { parseBackup } from './backup';
-import { fmtClock, fmtDuration, norm, parseNum } from './format';
-import { muscleTimeline, nextTarget, recovery, trend, weeklyAverage, weeklyCounts, weekStart } from './insights';
+import { backupReminder, parseBackup } from './backup';
+import {
+  describeSet,
+  fmtClock,
+  fmtDuration,
+  fmtLoad,
+  fmtSeconds,
+  fmtSigned,
+  norm,
+  parseNum,
+  shortSet,
+} from './format';
+import {
+  muscleTimeline,
+  nextTarget,
+  recovery,
+  sessionDelta,
+  sessionReview,
+  trend,
+  weeklyAverage,
+  weeklyCounts,
+  weekStart,
+} from './insights';
+import { guessKind, kindOf } from './kind';
 import { guessMuscles, musclesOf } from './muscles';
 import { searchExercises, SUGGESTIONS } from './search';
-import { epley, historyIndex, liveFlags, summarize, workoutFlags } from './stats';
-import type { Exercise, Workout, WorkoutSet } from './types';
-import { addSet, buildEntry, finalize, patchSet, pendingSets, resolveEnd } from './workout';
+import { epley, historyIndex, liveFlags, prLabel, summarize, workoutFlags } from './stats';
+import type { Exercise, ExerciseKind, Workout, WorkoutSet } from './types';
+import {
+  addSet,
+  buildEntry,
+  countLoadedSets,
+  finalize,
+  patchSet,
+  pendingSets,
+  resolveEnd,
+  weightsAsAid,
+} from './workout';
 
 let n = 0;
 const set = (weight: number | null, reps: number | null, done = true, doneAt?: number): WorkoutSet => ({
@@ -45,6 +75,25 @@ describe('format', () => {
 
   it('normalise les noms sans accents ni casse', () => {
     expect(norm('  Développé   Couché ')).toBe('developpe couche');
+  });
+
+  it('écrit une aide comme une charge négative', () => {
+    expect(fmtSigned(-20)).toBe('−20');
+    expect(fmtSigned(20)).toBe('20');
+    expect(fmtLoad(-12.5)).toBe('−12,5 kg');
+  });
+
+  it('décrit une série selon sa charge et son type', () => {
+    expect(describeSet(60, 10)).toBe('60 kg × 10');
+    expect(describeSet(-20, 8)).toBe('−20 kg × 8');
+    expect(describeSet(null, 12)).toBe('12 reps');
+    expect(describeSet(null, 45, true)).toBe('45 s');
+    expect(describeSet(10, 90, true)).toBe('10 kg × 1:30');
+    expect(shortSet(-20, 8)).toBe('−20 × 8');
+    expect(shortSet(0, 10)).toBe('10 reps');
+    expect(shortSet(0, 45, true)).toBe('45 s');
+    expect(fmtSeconds(59)).toBe('59 s');
+    expect(fmtSeconds(60)).toBe('1:00');
   });
 });
 
@@ -97,6 +146,75 @@ describe('records', () => {
     expect(flags.has(entry.sets[2].id)).toBe(false);
     expect(liveFlags(entry, undefined).size).toBe(0);
   });
+
+  it('compte une aide réduite, puis le poids du corps, puis le lest comme des records de charge', () => {
+    const workouts = [
+      workout(1, 'pullup', [set(-20, 8)]),
+      workout(2, 'pullup', [set(-20, 9), set(-15, 6), set(-20, 9)]),
+      workout(3, 'pullup', [set(null, 3)]),
+      workout(4, 'pullup', [set(5, 3)]),
+    ];
+    const hist = historyIndex(workouts).get('pullup')!;
+    expect(hist.sessions[1].sets.map((s) => s.pr)).toEqual(['reps', 'weight', null]);
+    expect(hist.sessions[1].topWeight).toBe(-15);
+    expect(hist.sessions[2].sets.map((s) => s.pr)).toEqual(['weight']);
+    expect(hist.sessions[3].sets.map((s) => s.pr)).toEqual(['weight']);
+    expect(hist.bests.weight).toBe(5);
+    expect(hist.bests.weightDate).toBe(4 * DAY);
+  });
+
+  it('retient l’aide la plus faible et ses répétitions', () => {
+    const workouts = [workout(1, 'dips', [set(-30, 10), set(-25, 6)]), workout(2, 'dips', [set(-25, 8), set(-30, 12)])];
+    const { bests, sessions } = historyIndex(workouts).get('dips')!;
+    expect(bests.weight).toBe(-25);
+    expect(bests.weightReps).toBe(8);
+    expect(bests.e1rm).toBe(0);
+    expect(sessions[1].sets.map((s) => s.pr)).toEqual(['reps', null]);
+  });
+
+  it('ne compte pas l’aide dans le volume', () => {
+    const w = workout(1, 'pullup', [set(-20, 8), set(10, 5)]);
+    expect(summarize(w).volume).toBe(50);
+    expect(historyIndex([w]).get('pullup')!.sessions[0].volume).toBe(50);
+  });
+
+  it('suit la durée d’un exercice chronométré', () => {
+    const workouts = [workout(1, 'plank', [set(null, 45)]), workout(2, 'plank', [set(null, 50), set(null, 40)])];
+    const live = { id: 'live', exerciseId: 'plank', sets: [set(null, 50), set(null, 55)] };
+    expect(historyIndex(workouts).get('plank')!.sessions[1].sets.map((s) => s.pr)).toEqual(['reps', null]);
+    expect([...liveFlags(live, historyIndex(workouts).get('plank')).values()]).toEqual(['reps']);
+  });
+
+  it('nomme le record selon la charge et le type', () => {
+    expect(prLabel('weight', 62.5)).toBe('Record de charge');
+    expect(prLabel('weight', -15)).toBe('Record : aide réduite');
+    expect(prLabel('weight', 0)).toBe('Record : sans aide');
+    expect(prLabel('reps', -20)).toBe('Record de répétitions');
+    expect(prLabel('e1rm', 60)).toBe('Record de 1RM estimé');
+    expect(prLabel('reps', 0, true)).toBe('Record de durée');
+    expect(prLabel('e1rm', 10, true)).toBe('Record de durée');
+  });
+});
+
+describe('type de séries', () => {
+  const ex = (name: string, kind?: ExerciseKind): Exercise => ({ id: 'a', name, createdAt: 0, ...(kind ? { kind } : {}) });
+
+  it('propose un type d’après le nom', () => {
+    expect(guessKind('Tractions assistées')).toBe('assisted');
+    expect(guessKind('Dips ASSISTÉS')).toBe('assisted');
+    expect(guessKind('Gainage latéral')).toBe('timed');
+    expect(guessKind('Planche')).toBe('timed');
+    expect(guessKind('Squat')).toBe('reps');
+    expect(guessKind('Relevé de jambes en suspension')).toBe('reps');
+  });
+
+  it('ne rend jamais assisté un exercice existant sans choix explicite', () => {
+    expect(kindOf(ex('Tractions assistées'))).toBe('reps');
+    expect(kindOf(ex('Tractions assistées', 'assisted'))).toBe('assisted');
+    expect(kindOf(ex('Gainage'))).toBe('timed');
+    expect(kindOf(ex('Gainage', 'reps'))).toBe('reps');
+    expect(kindOf(undefined)).toBe('reps');
+  });
 });
 
 describe('séance', () => {
@@ -147,6 +265,47 @@ describe('séance', () => {
   it('renvoie null quand rien n’a été fait', () => {
     const w: Workout = { ...workout(1, 'bench', [set(60, 10, false)]), endedAt: null };
     expect(finalize(w, false, DAY)).toBeNull();
+  });
+
+  it('ne reprend que les aides pour un exercice assisté, que les charges sinon', () => {
+    const assisted = historyIndex([workout(1, 'pullup', [set(-20, 8), set(-20, 6)])]).get('pullup');
+    expect(buildEntry('pullup', assisted, 'assisted').sets.map((s) => [s.weight, s.reps])).toEqual([
+      [-20, 8],
+      [-20, 6],
+    ]);
+    expect(buildEntry('pullup', assisted, 'reps').sets.map((s) => [s.weight, s.reps])).toEqual([
+      [null, 8],
+      [null, 6],
+    ]);
+    const loaded = historyIndex([workout(1, 'bench', [set(60, 10)])]).get('bench');
+    expect(buildEntry('bench', loaded, 'assisted').sets[0].weight).toBeNull();
+    expect(buildEntry('bench', loaded).sets[0].weight).toBe(60);
+  });
+
+  it('enregistre les aides et retire les chronos de série', () => {
+    const running: WorkoutSet = { ...set(-20, 8), timerAt: 123 };
+    const w: Workout = { ...workout(1, 'pullup', [running, set(0, 5)]), endedAt: null };
+    const saved = finalize(w, false, DAY + 1000)!.exercises[0].sets;
+    expect(saved[0].weight).toBe(-20);
+    expect('timerAt' in saved[0]).toBe(false);
+    expect(saved[1].weight).toBeNull();
+  });
+
+  it('compte comme une aide les charges déjà saisies d’un exercice', () => {
+    const w: Workout = {
+      ...workout(1, 'pullup', [set(20, 8), set(null, 5), set(-10, 6)]),
+      exercises: [
+        { id: 'a', exerciseId: 'pullup', sets: [set(20, 8), set(null, 5), set(-10, 6)] },
+        { id: 'b', exerciseId: 'bench', sets: [set(60, 10)] },
+      ],
+    };
+    expect(countLoadedSets([w], 'pullup')).toBe(1);
+    const next = weightsAsAid(w, 'pullup');
+    expect(next.exercises[0].sets.map((s) => s.weight)).toEqual([-20, null, -10]);
+    expect(next.exercises[1]).toBe(w.exercises[1]);
+    expect(countLoadedSets([next], 'pullup')).toBe(0);
+    // Rien à convertir : la séance est renvoyée telle quelle.
+    expect(weightsAsAid(next, 'pullup')).toBe(next);
   });
 
   it('arrête une séance oubliée à sa dernière série validée', () => {
@@ -224,6 +383,41 @@ describe('sauvegarde', () => {
     expect(() => parseBackup('pas du json')).toThrow();
     expect(() => parseBackup('{"app":"autre"}')).toThrow();
   });
+
+  it('conserve le type de séries et la note d’un exercice', () => {
+    const backup = parseBackup(
+      JSON.stringify({
+        app: 'forge',
+        version: 1,
+        exercises: [
+          { id: 'a', name: 'Tractions', kind: 'assisted', note: '  dossier 4, genoux 2  ' },
+          { id: 'b', name: 'Leg curl', kind: 'inconnu', note: '   ' },
+        ],
+        workouts: [workout(1, 'a', [set(-20, 8)])],
+      }),
+    );
+    expect(backup.exercises[0]).toMatchObject({ kind: 'assisted', note: 'dossier 4, genoux 2' });
+    expect('kind' in backup.exercises[1]).toBe(false);
+    expect('note' in backup.exercises[1]).toBe(false);
+    expect(backup.workouts[0].exercises[0].sets[0].weight).toBe(-20);
+  });
+
+  it('rappelle de sauvegarder quand des séances ne sont dans aucune sauvegarde', () => {
+    const now = 100 * DAY;
+    const some = (...days: number[]) => days.map((d) => workout(d, 'a', [set(60, 10)]));
+    const never = { lastExportAt: null, backupSnoozedUntil: null };
+    expect(backupReminder(never, some(90, 95), now)).toBeNull();
+    expect(backupReminder(never, some(90, 95, 99), now)).toEqual({ days: null, unsaved: 3 });
+    expect(backupReminder({ ...never, backupSnoozedUntil: now + DAY }, some(90, 95, 99), now)).toBeNull();
+    expect(backupReminder({ ...never, backupSnoozedUntil: now - DAY }, some(90, 95, 99), now)).not.toBeNull();
+
+    const recent = { lastExportAt: 80 * DAY, backupSnoozedUntil: null };
+    expect(backupReminder(recent, some(70, 85, 95), now)).toBeNull();
+    const old = { lastExportAt: 60 * DAY, backupSnoozedUntil: null };
+    expect(backupReminder(old, some(50, 70, 95), now)).toEqual({ days: 40, unsaved: 2 });
+    // Rien de nouveau depuis la dernière sauvegarde : inutile de relancer.
+    expect(backupReminder(old, some(40, 50, 55), now)).toBeNull();
+  });
 });
 
 describe('groupes musculaires', () => {
@@ -296,6 +490,28 @@ describe('objectif du jour', () => {
   it('vise une rep de plus au poids du corps', () => {
     expect(target([workout(1, 'x', [set(null, 10), set(null, 8)])])).toEqual({ kind: 'reps', text: 'une rep de plus' });
   });
+
+  it('vise une rep de plus avec la même aide, puis moins d’aide', () => {
+    expect(target([workout(1, 'x', [set(-20, 10), set(-20, 8)])])).toEqual({
+      kind: 'reps',
+      text: 'une rep de plus avec 20 kg d’aide',
+    });
+    expect(target([workout(1, 'x', [set(-20, 12), set(-20, 12)])])).toEqual({ kind: 'weight', text: 'réduire l’aide' });
+  });
+
+  it('reprend le palier d’aide déjà utilisé, jusqu’à proposer de s’en passer', () => {
+    const workouts = [workout(1, 'x', [set(-25, 8), set(-25, 8)]), workout(2, 'x', [set(-20, 8), set(-20, 8)])];
+    expect(target(workouts)).toEqual({ kind: 'weight', text: 'réduire l’aide à 15 kg' });
+    const close = [workout(1, 'x', [set(-10, 8)]), workout(2, 'x', [set(-5, 8)])];
+    expect(target(close)).toEqual({ kind: 'weight', text: 'essayer sans aide' });
+  });
+
+  it('vise cinq secondes de plus sur un exercice chronométré', () => {
+    const hist = historyIndex([workout(1, 'x', [set(null, 45), set(null, 40)])]).get('x');
+    expect(nextTarget(hist, 'timed')).toEqual({ kind: 'reps', text: 'tenir 50 s' });
+    const long = historyIndex([workout(1, 'x', [set(10, 58)])]).get('x');
+    expect(nextTarget(long, 'timed')).toEqual({ kind: 'reps', text: 'tenir 1:03 à 10 kg' });
+  });
 });
 
 describe('tendance', () => {
@@ -318,6 +534,75 @@ describe('tendance', () => {
 
   it('signale un plateau', () => {
     expect(trend(pts([1, 55], [8, 60], [15, 60], [22, 60]))).toEqual({ dir: 'flat', label: 'Stable depuis 3 séances' });
+  });
+
+  it('donne un écart plutôt qu’un pourcentage quand la charge est une aide', () => {
+    const aid = pts([1, -25], [8, -20], [15, -15]);
+    expect(trend(aid, 'kg')).toEqual({ dir: 'up', label: '+10 kg en 2 semaines' });
+    expect(trend(pts([1, -10], [4, -15], [8, -20]), 'kg')).toEqual({ dir: 'down', label: '−10 kg en 7 jours' });
+    expect(trend(pts([1, -20], [8, -10], [15, 0]), 'kg')).toEqual({ dir: 'up', label: '+20 kg en 2 semaines' });
+    expect(trend(aid)).toBeNull();
+  });
+});
+
+describe('bilan de séance', () => {
+  const delta = (before: WorkoutSet[] | null, after: WorkoutSet[], timed = false) => {
+    const workouts = [...(before ? [workout(1, 'x', before)] : []), workout(2, 'x', after)];
+    const { sessions } = historyIndex(workouts).get('x')!;
+    return sessionDelta(sessions[sessions.length - 1], sessions[sessions.length - 2], timed);
+  };
+
+  it('signale un exercice réalisé pour la première fois', () => {
+    expect(delta(null, [set(60, 10)])).toEqual({ dir: 'new', text: 'Première fois' });
+  });
+
+  it('compare d’abord la charge la plus lourde', () => {
+    expect(delta([set(60, 10)], [set(62.5, 6)])).toEqual({ dir: 'up', text: '+2,5 kg' });
+    expect(delta([set(60, 10)], [set(55, 12)])).toEqual({ dir: 'down', text: '−5 kg' });
+  });
+
+  it('parle d’aide en moins ou en plus pour un exercice assisté', () => {
+    expect(delta([set(-20, 8)], [set(-15, 6)])).toEqual({ dir: 'up', text: '5 kg d’aide en moins' });
+    expect(delta([set(-15, 6)], [set(-20, 9)])).toEqual({ dir: 'down', text: '5 kg d’aide en plus' });
+    expect(delta([set(-5, 8)], [set(null, 4)])).toEqual({ dir: 'up', text: 'Sans aide' });
+    expect(delta([set(null, 8)], [set(5, 4)])).toEqual({ dir: 'up', text: '+5 kg' });
+  });
+
+  it('compare ensuite la meilleure série, puis le total', () => {
+    expect(delta([set(60, 10), set(60, 8)], [set(60, 11), set(60, 8)])).toEqual({ dir: 'up', text: '+1 rep' });
+    expect(delta([set(60, 10), set(60, 8)], [set(60, 8), set(60, 8)])).toEqual({ dir: 'down', text: '−2 reps' });
+    expect(delta([set(60, 10), set(60, 8)], [set(60, 10), set(60, 9)])).toEqual({ dir: 'up', text: '+1 rep au total' });
+    expect(delta([set(60, 10), set(60, 8)], [set(60, 10), set(60, 8)])).toEqual({ dir: 'flat', text: 'Identique' });
+  });
+
+  it('compte en secondes pour un exercice chronométré', () => {
+    expect(delta([set(null, 45)], [set(null, 50)], true)).toEqual({ dir: 'up', text: '+5 s' });
+  });
+
+  it('dresse le bilan d’une séance, exercice par exercice', () => {
+    const first: Workout = {
+      ...workout(1, 'bench', []),
+      exercises: [
+        { id: 'a', exerciseId: 'bench', sets: [set(60, 10)] },
+        { id: 'b', exerciseId: 'plank', sets: [set(null, 45)] },
+      ],
+    };
+    const second: Workout = {
+      ...workout(2, 'bench', []),
+      exercises: [
+        { id: 'c', exerciseId: 'bench', sets: [set(62.5, 8)] },
+        { id: 'd', exerciseId: 'plank', sets: [set(null, 40)] },
+        { id: 'e', exerciseId: 'curl', sets: [set(12, 10)] },
+        { id: 'f', exerciseId: 'skipped', sets: [set(20, 10, false)] },
+      ],
+    };
+    const workouts = [first, second];
+    const rows = sessionReview(second, historyIndex(workouts), (id) => id === 'plank');
+    expect(rows).toEqual([
+      { exerciseId: 'bench', delta: { dir: 'up', text: '+2,5 kg' } },
+      { exerciseId: 'plank', delta: { dir: 'down', text: '−5 s' } },
+      { exerciseId: 'curl', delta: { dir: 'new', text: 'Première fois' } },
+    ]);
   });
 });
 

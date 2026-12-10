@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { ConfirmSheet, Screen, Segmented, Stepper, Toggle, TopBar } from '../components/ui';
 import { beep, canVibrate, primeAudio } from '../lib/alert';
-import { type Backup, makeBackup, parseBackup, shareBackup } from '../lib/backup';
+import { type Backup, parseBackup } from '../lib/backup';
+import { exportNow } from '../lib/export';
 import { fmtClock, fmtDate, fmtRelative, plural } from '../lib/format';
 import { useSheet } from '../lib/router';
-import { eraseEverything, getState, restoreBackup, updateSettings, useStore } from '../lib/store';
+import { eraseEverything, restoreBackup, updateSettings, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { ThemeSetting } from '../lib/types';
 
@@ -46,17 +47,6 @@ export function SettingsScreen() {
   }, []);
 
   const setRest = (seconds: number) => updateSettings({ restSeconds: Math.min(600, Math.max(15, seconds)) });
-
-  const doExport = async () => {
-    try {
-      if (await shareBackup(makeBackup(getState()))) {
-        updateSettings({ lastExportAt: Date.now() });
-        toast('Sauvegarde créée');
-      }
-    } catch {
-      toast("L'export a échoué", 'error');
-    }
-  };
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
@@ -148,10 +138,11 @@ export function SettingsScreen() {
       <h2 className="group-title">Données</h2>
       <div className="card group">
         <p className="group-note">
-          Tout est enregistré sur ce téléphone uniquement. Fais une sauvegarde de temps en temps, et avant de
-          changer d'appareil.
+          Tout est enregistré sur ce téléphone uniquement. L'export ouvre le menu de partage : choisis Drive (ou
+          « Enregistrer dans Fichiers » sur iPhone) pour mettre le fichier à l'abri. L'import le relit au même
+          endroit.
         </p>
-        <button className="row row-btn" onClick={() => void doExport()}>
+        <button className="row row-btn" onClick={() => void exportNow()}>
           <Icon name="download" size={22} />
           <span className="row-text">
             <strong>Exporter une sauvegarde</strong>
@@ -160,7 +151,7 @@ export function SettingsScreen() {
                 ? `Dernière sauvegarde ${fmtRelative(settings.lastExportAt)}`
                 : counts > 0
                   ? 'Aucune sauvegarde pour le moment'
-                  : 'Fichier JSON'}
+                  : 'Un fichier à garder sur Drive ou ailleurs'}
             </small>
           </span>
         </button>
@@ -168,7 +159,7 @@ export function SettingsScreen() {
           <Icon name="upload" size={22} />
           <span className="row-text">
             <strong>Importer une sauvegarde</strong>
-            <small>Remplace les données de ce téléphone</small>
+            <small>Depuis Drive ou le téléphone. Remplace les données actuelles.</small>
           </span>
         </button>
         <input

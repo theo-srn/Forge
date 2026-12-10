@@ -3,11 +3,13 @@ import { useMemo, useState } from 'react';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
 import { ConfirmSheet, Empty, IconButton, Kg, Screen, Sheet, SheetAction, Tile, TopBar } from '../components/ui';
-import { describeSet, WorkoutEditor } from '../components/WorkoutEditor';
+import { WorkoutEditor } from '../components/WorkoutEditor';
 import { WorkoutRow } from '../components/WorkoutRow';
-import { fmtDateLong, fmtDuration, fmtMonth, fmtTime } from '../lib/format';
+import { describeSet, fmtDateLong, fmtDuration, fmtMonth, fmtTime } from '../lib/format';
+import { sessionReview } from '../lib/insights';
+import { kindOf } from '../lib/kind';
 import { goBack, navigate, useSheet } from '../lib/router';
-import { historyIndex, PR_LABEL, summarize, workoutFlags } from '../lib/stats';
+import { historyIndex, prLabel, summarize, workoutFlags } from '../lib/stats';
 import { deleteWorkout, saveWorkout, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { Workout } from '../lib/types';
@@ -68,12 +70,25 @@ export function WorkoutDetailScreen({ id }: { id: string }) {
   return <ViewWorkout workout={workout} onEdit={() => setDraft(workout)} />;
 }
 
+const REVIEW_ICON = { up: 'trendUp', down: 'trendDown', flat: 'trendFlat', new: 'plus' } as const;
+
 function ViewWorkout({ workout, onEdit }: { workout: Workout; onEdit: () => void }) {
   const workouts = useStore((s) => s.workouts);
   const exercises = useStore((s) => s.exercises);
   const names = useMemo(() => new Map(exercises.map((e) => [e.id, e.name])), [exercises]);
-  const flags = workoutFlags(workout, historyIndex(workouts));
+  const timedIds = useMemo(
+    () => new Set(exercises.filter((e) => kindOf(e) === 'timed').map((e) => e.id)),
+    [exercises],
+  );
+  const index = historyIndex(workouts);
+  const flags = workoutFlags(workout, index);
   const sum = useMemo(() => summarize(workout), [workout]);
+  const review = useMemo(
+    () => sessionReview(workout, index, (id) => timedIds.has(id)).filter((r) => names.has(r.exerciseId)),
+    [workout, index, timedIds, names],
+  );
+  const progress = review.filter((r) => r.delta.dir === 'up').length;
+  const compared = review.filter((r) => r.delta.dir !== 'new').length;
   const menu = useSheet();
   const remove = useSheet();
   const end = workout.endedAt ?? workout.startedAt;
@@ -99,6 +114,28 @@ function ViewWorkout({ workout, onEdit }: { workout: Workout; onEdit: () => void
         <Tile label="Records" value={flags.size} />
       </div>
 
+      {review.length > 0 && (
+        <section className="card review" aria-label="Bilan de la séance">
+          <header className="review-head">
+            <h2 className="chart-title">Bilan par rapport à la dernière fois</h2>
+            {compared > 0 && (
+              <span className="chart-stat">
+                {progress} / {compared} en progrès
+              </span>
+            )}
+          </header>
+          <ul>
+            {review.map((r) => (
+              <li key={r.exerciseId} className={`review-row is-${r.delta.dir}`}>
+                <Icon name={REVIEW_ICON[r.delta.dir]} size={18} />
+                <span className="review-name">{names.get(r.exerciseId)}</span>
+                <span className="review-text">{r.delta.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {workout.exercises.map((entry) => (
         <article key={entry.id} className="card ex-card">
           <header className="ex-head">
@@ -114,14 +151,15 @@ function ViewWorkout({ workout, onEdit }: { workout: Workout; onEdit: () => void
           <ol className="set-list">
             {entry.sets.map((s, i) => {
               const pr = flags.get(s.id);
+              const timed = timedIds.has(entry.exerciseId);
               return (
                 <li key={s.id}>
                   <span className="set-num">{i + 1}</span>
-                  <span className="set-value">{describeSet(s.weight, s.reps)}</span>
+                  <span className="set-value">{describeSet(s.weight, s.reps, timed)}</span>
                   {pr && (
                     <span className="pr-chip">
                       <Icon name="trophy" size={14} />
-                      {PR_LABEL[pr]}
+                      {prLabel(pr, s.weight ?? 0, timed)}
                     </span>
                   )}
                 </li>
@@ -216,7 +254,7 @@ function EditWorkout({ draft, setDraft }: { draft: Workout; setDraft: (w: Workou
         onPick={(e) => {
           // Pré-remplissage à partir des séances antérieures à celle-ci uniquement.
           const before = historyIndex(workouts.filter((w) => w.startedAt < draft.startedAt));
-          setDraft({ ...draft, exercises: [...draft.exercises, buildEntry(e.id, before.get(e.id))] });
+          setDraft({ ...draft, exercises: [...draft.exercises, buildEntry(e.id, before.get(e.id), kindOf(e))] });
         }}
       />
     </Screen>

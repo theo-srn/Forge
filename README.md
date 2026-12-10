@@ -3,13 +3,16 @@
 Application de suivi de séances de musculation, pensée pour le téléphone (PWA installable, utilisable sans réseau).
 
 - **Séance en direct** : chrono de séance, ajout d'un exercice par son nom, séries poids × répétitions, chrono de récup avec bip et vibration.
+- **Trois types de séries** : charge × reps (sans charge : poids du corps), assisté (la charge est une aide, comptée en négatif : moins il y en a, mieux c'est) et durée (un chrono par série, pour le gainage).
 - **Pré-remplissage** : un exercice ajouté reprend ce qui a été fait la dernière fois.
 - **Objectif du jour** : pour chaque exercice, une rep de plus ou la charge au-dessus, d'après tes dernières séances.
+- **Notes** : un texte libre par exercice (réglages de la machine, prise…), affiché pendant la séance.
+- **Bilan de séance** : à la fin, chaque exercice est comparé à la fois précédente.
 - **Bibliothèque d'exercices** : historique, records, graphique de progression et tendance pour chaque exercice.
 - **Suivi** : calendrier des groupes musculaires avec le repos restant (repère de 48 h), et séances par semaine.
 - **Séances types** : modèles pour démarrer une séance déjà remplie.
 - **Poids du corps** : pesées et courbe d'évolution.
-- **Sauvegarde** : export et import d'un fichier JSON.
+- **Sauvegarde** : export et import d'un fichier JSON, avec un rappel quand des séances ne sont dans aucune sauvegarde.
 
 ## Données
 
@@ -17,7 +20,7 @@ Tout est enregistré sur le téléphone (IndexedDB). Il n'y a ni compte ni serve
 
 Conséquences à connaître :
 
-- Désinstaller l'application ou effacer les données du navigateur supprime tout. Pense à exporter une sauvegarde de temps en temps (Réglages → Exporter).
+- Désinstaller l'application ou effacer les données du navigateur supprime tout. Pense à exporter une sauvegarde de temps en temps (Réglages → Exporter). Sur téléphone, l'export ouvre le menu de partage : on peut y choisir Google Drive, ou « Enregistrer dans Fichiers » sur iPhone. L'import relit le fichier depuis le même endroit.
 - Sur iPhone, installe l'application sur l'écran d'accueil : Safari peut effacer les données d'un site resté longtemps sans visite, pas celles d'une application installée.
 - Pour changer de téléphone : exporter sur l'ancien, importer sur le nouveau.
 

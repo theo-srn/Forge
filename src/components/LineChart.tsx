@@ -1,7 +1,7 @@
 // Courbe d'évolution à une série, dessinée en SVG.
 // Balayer la courbe du doigt (ou flèches du clavier) affiche la valeur du point le plus proche.
 import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { fmtDate, fmtNum } from '../lib/format';
+import { fmtDate, fmtSigned } from '../lib/format';
 
 export interface ChartPoint {
   /** Date (horodatage). */
@@ -144,7 +144,7 @@ export function LineChart({
             <g key={tick}>
               <line className="chart-grid" x1={M.left} x2={width - M.right} y1={geo.y(tick)} y2={geo.y(tick)} />
               <text className="chart-tick" x={M.left - 8} y={geo.y(tick)} dy="0.32em" textAnchor="end">
-                {fmtNum(tick, 1)}
+                {fmtSigned(tick, 1)}
               </text>
             </g>
           ))}
