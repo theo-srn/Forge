@@ -1,3 +1,5 @@
+import type { CardioUnit } from './types';
+
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');
 
 export function uid(): string {
@@ -57,6 +59,53 @@ export function fmtDuration(ms: number): string {
   const min = Math.max(0, Math.round(ms / 60000));
   if (min < 60) return `${min} min`;
   return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
+}
+
+/** Durée d'un effort cardio : "45 s", "10 min", "1 h 05", ou "7:42" quand il y a des secondes. */
+export function fmtEffort(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s} s`;
+  return s % 60 === 0 ? fmtDuration(s * 1000) : fmtClock(s);
+}
+
+/** Durée telle qu'affichée dans un champ de saisie, en minutes : "10", ou "7:42" avec des secondes. */
+export function fmtDurationInput(seconds: number | null | undefined): string {
+  if (seconds == null) return '';
+  const s = Math.max(0, Math.round(seconds));
+  return s % 60 === 0 ? String(s / 60) : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Lit une durée saisie en minutes : "10" → 600 s, "7:42" → 462 s.
+ * La virgule et le point du clavier numérique valent deux-points : "7,42" → 462 s.
+ */
+export function parseDuration(text: string): number | null {
+  const m = text.trim().match(/^(\d*)(?:[:.,](\d*))?$/);
+  if (!m || (!m[1] && !m[2])) return null;
+  const total = Number(m[1] || 0) * 60 + Number(m[2] || 0);
+  return total > 0 ? total : null;
+}
+
+// ---------- Cardio ----------
+
+/** "2,8 km", "2 000 m", "45 étages" */
+export function fmtDistance(d: number, unit: CardioUnit): string {
+  if (unit === 'km') return `${fmtNum(d)} km`;
+  if (unit === 'm') return `${fmtNum(d, 0)} m`;
+  return `${fmtNum(d, 0)} ${d > 1 ? 'étages' : 'étage'}`;
+}
+
+/** Vitesse moyenne : en km/h pour une distance, en étages par minute pour un escalier. */
+export function speedOf(distance: number, seconds: number, unit: CardioUnit): number {
+  if (seconds <= 0) return 0;
+  if (unit === 'floors') return (distance / seconds) * 60;
+  return ((unit === 'm' ? distance / 1000 : distance) / seconds) * 3600;
+}
+
+/** "16,8 km/h", "4,5 étages/min" (ou "4,5 ét./min" en version courte). */
+export function fmtSpeed(speed: number, unit: CardioUnit, short = false): string {
+  const per = unit === 'floors' ? (short ? 'ét./min' : 'étages/min') : 'km/h';
+  return `${fmtNum(speed, 1)} ${per}`;
 }
 
 // ---------- Dates ----------
@@ -138,16 +187,38 @@ export const plural = (n: number, one: string, many: string = one + 's') => `${n
 
 // ---------- Séries ----------
 
-/** "60 kg × 10", "−20 kg × 8" avec une aide, "10 reps" sans charge, "45 s" pour une série chronométrée. */
-export function describeSet(weight: number | null, reps: number | null, timed = false): string {
+/** Façon de lire les séries d'un exercice. */
+export interface SetFormat {
+  /** La valeur `reps` d'une série est une durée en secondes. */
+  timed: boolean;
+  /** Cardio : unité de la distance. `null` pour les autres exercices. */
+  unit: CardioUnit | null;
+}
+
+export const REPS_FORMAT: SetFormat = { timed: false, unit: null };
+export const TIMED_FORMAT: SetFormat = { timed: true, unit: null };
+export const cardioFormat = (unit: CardioUnit): SetFormat => ({ timed: true, unit });
+
+/**
+ * "60 kg × 10", "−20 kg × 8" avec une aide, "10 reps" sans charge, "45 s" pour une série
+ * chronométrée, "2,8 km en 10 min" en cardio.
+ */
+export function describeSet(
+  weight: number | null,
+  reps: number | null,
+  format: SetFormat = REPS_FORMAT,
+  distance = 0,
+): string {
   const r = reps ?? 0;
-  if (timed) return weight ? `${fmtLoad(weight)} × ${fmtSeconds(r)}` : fmtSeconds(r);
+  if (format.unit) return distance > 0 ? `${fmtDistance(distance, format.unit)} en ${fmtEffort(r)}` : fmtEffort(r);
+  if (format.timed) return weight ? `${fmtLoad(weight)} × ${fmtSeconds(r)}` : fmtSeconds(r);
   return weight ? `${fmtLoad(weight)} × ${r}` : `${r} reps`;
 }
 
-/** Forme courte, sans unité de charge : "60 × 10". */
-export function shortSet(weight: number | null, reps: number, timed = false): string {
-  const qty = timed ? fmtSeconds(reps) : String(reps);
+/** Forme courte, sans unité de charge : "60 × 10", ou "2,8 km · 10 min" en cardio. */
+export function shortSet(weight: number | null, reps: number, format: SetFormat = REPS_FORMAT, distance = 0): string {
+  if (format.unit) return distance > 0 ? `${fmtDistance(distance, format.unit)} · ${fmtEffort(reps)}` : fmtEffort(reps);
+  const qty = format.timed ? fmtSeconds(reps) : String(reps);
   if (weight) return `${fmtSigned(weight)} × ${qty}`;
-  return timed ? qty : `${qty} reps`;
+  return format.timed ? qty : `${qty} reps`;
 }

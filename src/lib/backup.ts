@@ -1,6 +1,6 @@
 // Sauvegarde et restauration des données sous forme de fichier JSON.
 import { isoDate } from './format';
-import { isKind } from './kind';
+import { isKind, isUnit } from './kind';
 import { isMuscleId } from './muscles';
 import type { AppState, BodyWeight, Exercise, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
 
@@ -45,6 +45,7 @@ function readSet(v: unknown): WorkoutSet | null {
     reps: isNum(v.reps) ? v.reps : null,
     done: v.done === true,
     ...(isNum(v.doneAt) ? { doneAt: v.doneAt } : {}),
+    ...(isNum(v.distance) && v.distance > 0 ? { distance: v.distance } : {}),
   };
 }
 
@@ -73,6 +74,7 @@ function readExercise(v: unknown): Exercise | null {
     ...(isNum(v.restSeconds) ? { restSeconds: v.restSeconds } : {}),
     ...(Array.isArray(v.muscles) ? { muscles: v.muscles.filter(isMuscleId) } : {}),
     ...(isKind(v.kind) ? { kind: v.kind } : {}),
+    ...(isUnit(v.unit) ? { unit: v.unit } : {}),
     ...(isStr(v.note) && v.note.trim() ? { note: v.note.trim().slice(0, NOTE_MAX) } : {}),
   };
 }

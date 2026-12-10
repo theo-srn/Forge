@@ -1185,6 +1185,11 @@ button.card:active,
   min-height: 52px;
 }
 
+/* Cardio : durée puis distance, qui peut compter cinq chiffres en mètres. */
+.set-row.is-cardio {
+  grid-template-columns: 36px minmax(0, 1fr) 64px 70px 48px;
+}
+
 .set-row.is-edit {
   grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr);
 }
@@ -1365,6 +1370,14 @@ button.card:active,
   font-size: 16px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+/* Vitesse moyenne d'une série cardio, sous la distance et la durée. */
+.set-value small {
+  display: block;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .detail-date {

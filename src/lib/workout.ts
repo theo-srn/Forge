@@ -4,20 +4,21 @@ import { uid } from './format';
 import type { ExerciseHistory } from './stats';
 import type { ExerciseKind, ID, Workout, WorkoutExercise, WorkoutSet } from './types';
 
-export function newSet(weight: number | null = null, reps: number | null = null): WorkoutSet {
-  return { id: uid(), weight, reps, done: false };
+export function newSet(weight: number | null = null, reps: number | null = null, distance = 0): WorkoutSet {
+  return { id: uid(), weight, reps, done: false, ...(distance > 0 ? { distance } : {}) };
 }
 
 /**
  * Nouvel exercice dans une séance, pré-rempli avec les séries de la dernière fois.
  * Un exercice assisté ne reprend que les aides, les autres que les charges :
  * après un changement de type, on repart au poids du corps.
+ * Un exercice cardio reprend la durée et la distance, jamais de charge.
  */
 export function buildEntry(exerciseId: ID, hist?: ExerciseHistory, kind: ExerciseKind = 'reps'): WorkoutExercise {
   const last = hist?.sessions[hist.sessions.length - 1];
-  const keep = (weight: number) => (kind === 'assisted' ? weight < 0 : weight > 0);
+  const keep = (weight: number) => (kind === 'cardio' ? false : kind === 'assisted' ? weight < 0 : weight > 0);
   const sets = last?.sets.length
-    ? last.sets.map((s) => newSet(keep(s.weight) ? s.weight : null, s.reps))
+    ? last.sets.map((s) => newSet(keep(s.weight) ? s.weight : null, s.reps, kind === 'cardio' ? s.distance : 0))
     : [newSet()];
   return { id: uid(), exerciseId, sets };
 }
@@ -52,11 +53,11 @@ function mapEntry(w: Workout, entryId: ID, fn: (e: WorkoutExercise) => WorkoutEx
   return { ...w, exercises: w.exercises.map((e) => (e.id === entryId ? fn(e) : e)) };
 }
 
-/** Ajoute une série qui reprend la charge et les reps de la précédente. */
+/** Ajoute une série qui reprend la charge et les reps (ou la durée et la distance) de la précédente. */
 export function addSet(w: Workout, entryId: ID): Workout {
   return mapEntry(w, entryId, (e) => {
     const last = e.sets[e.sets.length - 1];
-    return { ...e, sets: [...e.sets, newSet(last?.weight ?? null, last?.reps ?? null)] };
+    return { ...e, sets: [...e.sets, newSet(last?.weight ?? null, last?.reps ?? null, last?.distance ?? 0)] };
   });
 }
 
@@ -97,18 +98,55 @@ export function moveEntry(w: Workout, entryId: ID, dir: -1 | 1): Workout {
   return { ...w, exercises };
 }
 
+const inSeconds = (kind: ExerciseKind) => kind === 'timed' || kind === 'cardio';
+
 /**
- * Retire l'aide pré-remplie des séries pas encore validées d'un exercice
- * (il vient de quitter le type « assisté »). Renvoie la séance telle quelle si rien ne change.
+ * Adapte les séries pas encore validées d'un exercice qui change de type : ce qui avait été
+ * pré-rempli et n'a plus de sens est retiré. L'aide disparaît hors du type « assisté », la charge
+ * et la distance quand leur champ n'existe plus, et une durée n'est pas relue comme des
+ * répétitions (ni l'inverse). Renvoie la séance telle quelle si rien ne change.
  */
-export function clearPendingAid(w: Workout, exerciseId: ID): Workout {
+export function retypePending(w: Workout, exerciseId: ID, from: ExerciseKind, to: ExerciseKind): Workout {
+  const fix = (s: WorkoutSet): WorkoutSet => {
+    if (s.done) return s;
+    const weight = s.weight ?? 0;
+    const dropWeight = weight !== 0 && (to === 'cardio' || (weight < 0 && to !== 'assisted'));
+    const dropDistance = s.distance !== undefined && to !== 'cardio';
+    const dropReps = s.reps !== null && inSeconds(from) !== inSeconds(to);
+    const dropTimer = s.timerAt !== undefined && !inSeconds(to);
+    if (!dropWeight && !dropDistance && !dropReps && !dropTimer) return s;
+    const { distance, timerAt, ...rest } = s;
+    return {
+      ...rest,
+      weight: dropWeight ? null : s.weight,
+      reps: dropReps ? null : s.reps,
+      ...(distance !== undefined && !dropDistance ? { distance } : {}),
+      ...(timerAt !== undefined && !dropTimer ? { timerAt } : {}),
+    };
+  };
   let changed = false;
   const exercises = w.exercises.map((e) => {
-    if (e.exerciseId !== exerciseId || !e.sets.some((s) => !s.done && (s.weight ?? 0) < 0)) return e;
+    if (e.exerciseId !== exerciseId) return e;
+    const sets = e.sets.map(fix);
+    if (sets.every((s, i) => s === e.sets[i])) return e;
     changed = true;
-    return { ...e, sets: e.sets.map((s) => (!s.done && (s.weight ?? 0) < 0 ? { ...s, weight: null } : s)) };
+    return { ...e, sets };
   });
   return changed ? { ...w, exercises } : w;
+}
+
+/** Après la durée visée, arrêter le chrono dans ce délai (en secondes) retient la durée visée. */
+export const GOAL_GRACE = 15;
+
+/**
+ * Durée retenue à l'arrêt du chrono d'une série, en secondes.
+ * En cardio, quand la durée visée est un nombre rond de minutes et vient d'être atteinte, c'est elle
+ * qui est retenue : « 10 min » ne devient pas « 10:04 » le temps d'attraper le téléphone.
+ */
+export function timerResult(elapsedSeconds: number, goal: number | null, cardio: boolean): number {
+  const s = Math.max(1, Math.round(elapsedSeconds));
+  if (cardio && goal && goal % 60 === 0 && s >= goal && s - goal <= GOAL_GRACE) return goal;
+  return s;
 }
 
 const hasReps = (s: WorkoutSet) => !!s.reps && s.reps > 0;
@@ -144,7 +182,12 @@ export function finalize(w: Workout, includeUnchecked: boolean, now: number): Wo
   for (const e of w.exercises) {
     const sets = e.sets
       .filter((s) => hasReps(s) && (s.done || includeUnchecked))
-      .map(({ timerAt: _timer, ...s }) => ({ ...s, weight: s.weight ? s.weight : null, done: true }));
+      .map(({ timerAt: _timer, distance, ...s }) => ({
+        ...s,
+        weight: s.weight ? s.weight : null,
+        done: true,
+        ...(distance && distance > 0 ? { distance } : {}),
+      }));
     if (sets.length) exercises.push({ ...e, sets });
   }
   if (!exercises.length) return null;

@@ -1,18 +1,21 @@
+import { REPS_FORMAT, type SetFormat } from './format';
 import type { ID, Workout, WorkoutExercise } from './types';
 
 /** Type de record battu par une série. */
-export type PRKind = 'weight' | 'e1rm' | 'reps';
+export type PRKind = 'weight' | 'e1rm' | 'reps' | 'distance';
 
 const PR_LABEL: Record<PRKind, string> = {
   weight: 'Record de charge',
   e1rm: 'Record de 1RM estimé',
   reps: 'Record de répétitions',
+  distance: 'Record de distance',
 };
 
 /** Libellé d'un record, selon la charge de la série (aide, poids du corps, charge) et le type d'exercice. */
-export function prLabel(pr: PRKind, weight: number, timed = false): string {
-  // Chronométré : hors record de charge, c'est toujours la durée tenue qui progresse.
-  if (timed && pr !== 'weight') return 'Record de durée';
+export function prLabel(pr: PRKind, weight: number, format: SetFormat = REPS_FORMAT): string {
+  if (pr === 'distance') return format.unit === 'floors' ? 'Record d’étages' : PR_LABEL.distance;
+  // Chronométré ou cardio : hors record de charge, c'est toujours la durée qui progresse.
+  if (format.timed && pr !== 'weight') return 'Record de durée';
   if (pr === 'weight' && weight < 0) return 'Record : aide réduite';
   if (pr === 'weight' && weight === 0) return 'Record : sans aide';
   return PR_LABEL[pr];
@@ -23,6 +26,8 @@ export interface SetStat {
   /** Charge signée : négative = aide, 0 = poids du corps. */
   weight: number;
   reps: number;
+  /** Cardio : distance de la série, 0 si elle n'a pas été notée. */
+  distance: number;
   e1rm: number;
   pr: PRKind | null;
 }
@@ -39,6 +44,10 @@ export interface ExerciseSession {
   volume: number;
   totalReps: number;
   maxReps: number;
+  /** Cardio : distance totale de la séance. */
+  distance: number;
+  /** Cardio : durée des séries dont la distance est notée — sert à la vitesse moyenne. */
+  distanceSeconds: number;
 }
 
 export interface Bests {
@@ -51,6 +60,9 @@ export interface Bests {
   e1rmDate: number;
   reps: number;
   repsDate: number;
+  /** Cardio : plus longue distance d'une traite, 0 si aucune n'a été notée. */
+  distance: number;
+  distanceDate: number;
 }
 
 export interface ExerciseHistory {
@@ -70,6 +82,7 @@ interface Running {
   weightReps: number;
   e1rm: number;
   reps: number;
+  distance: number;
 }
 
 /**
@@ -78,12 +91,16 @@ interface Running {
  *
  * Les charges sont comparées avec leur signe : passer de 20 à 15 kg d'aide (−20 → −15),
  * puis au poids du corps (0), puis à du lest, sont autant de records de charge.
+ *
+ * En cardio, le record est la plus longue distance d'une traite, dès qu'il y en a une à battre ;
+ * à défaut, la plus longue durée (comme pour un exercice chronométré).
  */
-function judge(weight: number, reps: number, run: Running, hasPast: boolean): PRKind | null {
+function judge(weight: number, reps: number, distance: number, run: Running, hasPast: boolean): PRKind | null {
   const est = epley(weight, reps);
   let pr: PRKind | null = null;
   if (hasPast) {
-    if (weight > run.weight) pr = 'weight';
+    if (run.distance > 0 && distance > run.distance) pr = 'distance';
+    else if (weight > run.weight) pr = 'weight';
     else if (weight > 0 && est > run.e1rm + 1e-6) pr = 'e1rm';
     // Sans charge positive, pas de 1RM : on compte les reps à la meilleure charge atteinte.
     else if (weight <= 0 && weight === run.weight && reps > run.weightReps) pr = 'reps';
@@ -96,8 +113,12 @@ function judge(weight: number, reps: number, run: Running, hasPast: boolean): PR
   }
   run.e1rm = Math.max(run.e1rm, est);
   run.reps = Math.max(run.reps, reps);
+  run.distance = Math.max(run.distance, distance);
   return pr;
 }
+
+/** Distance d'une série cardio, 0 si elle n'est pas notée. */
+const distanceOf = (s: { distance?: number }): number => (s.distance && s.distance > 0 ? s.distance : 0);
 
 const emptyBests = (): Bests => ({
   weight: -Infinity,
@@ -107,6 +128,8 @@ const emptyBests = (): Bests => ({
   e1rmDate: 0,
   reps: 0,
   repsDate: 0,
+  distance: 0,
+  distanceDate: 0,
 });
 
 const cache = new WeakMap<Workout[], Map<ID, ExerciseHistory>>();
@@ -126,6 +149,7 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
       for (const s of entry.sets) {
         if (!s.done || !s.reps || s.reps <= 0) continue;
         const weight = s.weight ?? 0;
+        const distance = distanceOf(s);
 
         let hist = index.get(entry.exerciseId);
         if (!hist) {
@@ -143,6 +167,8 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
             volume: 0,
             totalReps: 0,
             maxReps: 0,
+            distance: 0,
+            distanceSeconds: 0,
           };
           cur = { session, hasPast: hist.sessions.length > 0 };
           hist.sessions.push(session);
@@ -155,15 +181,18 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
         if (weight > b.weight || (weight === b.weight && s.reps > b.weightReps)) b.weightDate = w.startedAt;
         if (est > b.e1rm) b.e1rmDate = w.startedAt;
         if (s.reps > b.reps) b.repsDate = w.startedAt;
-        const pr = judge(weight, s.reps, b, cur.hasPast);
+        if (distance > b.distance) b.distanceDate = w.startedAt;
+        const pr = judge(weight, s.reps, distance, b, cur.hasPast);
 
         const { session } = cur;
-        session.sets.push({ setId: s.id, weight, reps: s.reps, e1rm: est, pr });
+        session.sets.push({ setId: s.id, weight, reps: s.reps, distance, e1rm: est, pr });
         session.topWeight = Math.max(session.topWeight, weight);
         session.bestE1rm = Math.max(session.bestE1rm, est);
         session.volume += Math.max(0, weight) * s.reps;
         session.totalReps += s.reps;
         session.maxReps = Math.max(session.maxReps, s.reps);
+        session.distance += distance;
+        if (distance > 0) session.distanceSeconds += s.reps;
       }
     }
   }
@@ -175,11 +204,11 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
 export function liveFlags(entry: WorkoutExercise, hist: ExerciseHistory | undefined): Map<ID, PRKind> {
   const flags = new Map<ID, PRKind>();
   if (!hist || hist.sessions.length === 0) return flags;
-  const { weight, weightReps, e1rm, reps } = hist.bests;
-  const run: Running = { weight, weightReps, e1rm, reps };
+  const { weight, weightReps, e1rm, reps, distance } = hist.bests;
+  const run: Running = { weight, weightReps, e1rm, reps, distance };
   for (const s of entry.sets) {
     if (!s.done || !s.reps || s.reps <= 0) continue;
-    const pr = judge(s.weight ?? 0, s.reps, run, true);
+    const pr = judge(s.weight ?? 0, s.reps, distanceOf(s), run, true);
     if (pr) flags.set(s.id, pr);
   }
   return flags;

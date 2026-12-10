@@ -71,6 +71,15 @@ export const SUGGESTIONS: string[] = [
   'Gainage',
   'Roue abdominale',
   'Russian twist',
+  // Cardio
+  'Vélo',
+  'Vélo elliptique',
+  'Tapis de course',
+  'Marche sur tapis',
+  'Marche inclinée',
+  'Rameur',
+  'SkiErg',
+  'Machine à escalier',
 ];
 
 export interface SearchResult {

@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { backupReminder, parseBackup } from './backup';
 import {
+  cardioFormat,
   describeSet,
   fmtClock,
+  fmtDistance,
   fmtDuration,
+  fmtDurationInput,
+  fmtEffort,
   fmtLoad,
   fmtSeconds,
   fmtSigned,
+  fmtSpeed,
   norm,
+  parseDuration,
   parseNum,
+  REPS_FORMAT,
+  type SetFormat,
   shortSet,
+  speedOf,
+  TIMED_FORMAT,
 } from './format';
 import {
   muscleTimeline,
@@ -22,7 +32,7 @@ import {
   weeklyCounts,
   weekStart,
 } from './insights';
-import { guessKind, kindOf } from './kind';
+import { formatOf, guessKind, guessUnit, kindOf } from './kind';
 import { guessMuscles, musclesOf } from './muscles';
 import { searchExercises, SUGGESTIONS } from './search';
 import { epley, historyIndex, liveFlags, prLabel, summarize, workoutFlags } from './stats';
@@ -32,9 +42,12 @@ import {
   buildEntry,
   countLoadedSets,
   finalize,
+  GOAL_GRACE,
   patchSet,
   pendingSets,
   resolveEnd,
+  retypePending,
+  timerResult,
   weightsAsAid,
 } from './workout';
 
@@ -45,6 +58,12 @@ const set = (weight: number | null, reps: number | null, done = true, doneAt?: n
   reps,
   done,
   ...(doneAt ? { doneAt } : {}),
+});
+
+/** Série cardio : une durée en secondes et, si elle est notée, une distance. */
+const cardio = (distance: number | null, seconds: number, done = true): WorkoutSet => ({
+  ...set(null, seconds, done),
+  ...(distance ? { distance } : {}),
 });
 
 const DAY = 86_400_000;
@@ -87,13 +106,49 @@ describe('format', () => {
     expect(describeSet(60, 10)).toBe('60 kg × 10');
     expect(describeSet(-20, 8)).toBe('−20 kg × 8');
     expect(describeSet(null, 12)).toBe('12 reps');
-    expect(describeSet(null, 45, true)).toBe('45 s');
-    expect(describeSet(10, 90, true)).toBe('10 kg × 1:30');
+    expect(describeSet(null, 45, TIMED_FORMAT)).toBe('45 s');
+    expect(describeSet(10, 90, TIMED_FORMAT)).toBe('10 kg × 1:30');
     expect(shortSet(-20, 8)).toBe('−20 × 8');
     expect(shortSet(0, 10)).toBe('10 reps');
-    expect(shortSet(0, 45, true)).toBe('45 s');
+    expect(shortSet(0, 45, TIMED_FORMAT)).toBe('45 s');
     expect(fmtSeconds(59)).toBe('59 s');
     expect(fmtSeconds(60)).toBe('1:00');
+  });
+
+  it('écrit les durées, distances et vitesses du cardio', () => {
+    expect(fmtEffort(45)).toBe('45 s');
+    expect(fmtEffort(600)).toBe('10 min');
+    expect(fmtEffort(462)).toBe('7:42');
+    expect(fmtEffort(3900)).toBe('1 h 05');
+    expect(fmtEffort(3912)).toBe('1:05:12');
+    expect(fmtDistance(2.8, 'km')).toBe('2,8 km');
+    expect(fmtDistance(2000, 'm')).toMatch(/^2\s000 m$/);
+    expect(fmtDistance(1, 'floors')).toBe('1 étage');
+    expect(fmtDistance(45, 'floors')).toBe('45 étages');
+    expect(fmtSpeed(speedOf(2.8, 600, 'km'), 'km')).toBe('16,8 km/h');
+    expect(fmtSpeed(speedOf(2000, 480, 'm'), 'm')).toBe('15 km/h');
+    expect(fmtSpeed(speedOf(45, 600, 'floors'), 'floors')).toBe('4,5 étages/min');
+    expect(fmtSpeed(4.5, 'floors', true)).toBe('4,5 ét./min');
+    expect(speedOf(3, 0, 'km')).toBe(0);
+    expect(describeSet(null, 600, cardioFormat('km'), 2.8)).toBe('2,8 km en 10 min');
+    expect(describeSet(null, 600, cardioFormat('km'))).toBe('10 min');
+    expect(shortSet(0, 462, cardioFormat('floors'), 30)).toBe('30 étages · 7:42');
+  });
+
+  it('lit une durée saisie en minutes, avec ou sans secondes', () => {
+    expect(parseDuration('10')).toBe(600);
+    expect(parseDuration('7:42')).toBe(462);
+    expect(parseDuration('7,42')).toBe(462);
+    expect(parseDuration('7.5')).toBe(425);
+    expect(parseDuration('7:')).toBe(420);
+    expect(parseDuration(':30')).toBe(30);
+    expect(parseDuration('')).toBeNull();
+    expect(parseDuration('0')).toBeNull();
+    expect(parseDuration('abc')).toBeNull();
+    expect(fmtDurationInput(600)).toBe('10');
+    expect(fmtDurationInput(462)).toBe('7:42');
+    expect(fmtDurationInput(425)).toBe('7:05');
+    expect(fmtDurationInput(null)).toBe('');
   });
 });
 
@@ -191,8 +246,37 @@ describe('records', () => {
     expect(prLabel('weight', 0)).toBe('Record : sans aide');
     expect(prLabel('reps', -20)).toBe('Record de répétitions');
     expect(prLabel('e1rm', 60)).toBe('Record de 1RM estimé');
-    expect(prLabel('reps', 0, true)).toBe('Record de durée');
-    expect(prLabel('e1rm', 10, true)).toBe('Record de durée');
+    expect(prLabel('reps', 0, TIMED_FORMAT)).toBe('Record de durée');
+    expect(prLabel('e1rm', 10, TIMED_FORMAT)).toBe('Record de durée');
+    expect(prLabel('distance', 0, cardioFormat('km'))).toBe('Record de distance');
+    expect(prLabel('distance', 0, cardioFormat('floors'))).toBe('Record d’étages');
+    expect(prLabel('reps', 0, cardioFormat('km'))).toBe('Record de durée');
+  });
+
+  it('suit la distance et la durée d’un exercice cardio', () => {
+    const workouts = [
+      workout(1, 'bike', [cardio(2.8, 600)]),
+      workout(2, 'bike', [cardio(3, 600), cardio(2.5, 900)]),
+      workout(3, 'bike', [cardio(null, 1200)]),
+    ];
+    const hist = historyIndex(workouts).get('bike')!;
+    expect(hist.sessions[1].sets.map((s) => s.pr)).toEqual(['distance', 'reps']);
+    expect(hist.sessions[1].distance).toBe(5.5);
+    expect(hist.sessions[1].distanceSeconds).toBe(1500);
+    expect(hist.sessions[2].sets.map((s) => s.pr)).toEqual(['reps']);
+    expect(hist.sessions[2].distance).toBe(0);
+    expect(hist.bests.distance).toBe(3);
+    expect(hist.bests.distanceDate).toBe(2 * DAY);
+    expect(hist.bests.reps).toBe(1200);
+    expect(summarize(workouts[1]).volume).toBe(0);
+
+    const live = { id: 'live', exerciseId: 'bike', sets: [cardio(3.2, 600), cardio(3.1, 600)] };
+    expect([...liveFlags(live, hist).values()]).toEqual(['distance']);
+  });
+
+  it('ne compte pas comme un record la première distance notée', () => {
+    const workouts = [workout(1, 'bike', [cardio(null, 600)]), workout(2, 'bike', [cardio(2.8, 600)])];
+    expect(historyIndex(workouts).get('bike')!.sessions[1].sets[0].pr).toBeNull();
   });
 });
 
@@ -214,6 +298,31 @@ describe('type de séries', () => {
     expect(kindOf(ex('Gainage'))).toBe('timed');
     expect(kindOf(ex('Gainage', 'reps'))).toBe('reps');
     expect(kindOf(undefined)).toBe('reps');
+  });
+
+  it('reconnaît les machines de cardio et ce qu’elles comptent', () => {
+    for (const name of ['Vélo', 'Vélo elliptique', 'Tapis de course', 'Marche inclinée', 'Rameur', 'SkiErg', 'Machine à escalier', 'Assault bike']) {
+      expect(guessKind(name), name).toBe('cardio');
+    }
+    // Un nom qui désigne un muscle ou un porté reste en reps.
+    for (const name of ['Crunch au tapis', 'Marche du fermier', 'Fentes marchées', 'Rowing barre']) {
+      expect(guessKind(name), name).toBe('reps');
+    }
+    expect(guessUnit('Machine à escalier')).toBe('floors');
+    expect(guessUnit('Rameur')).toBe('m');
+    expect(guessUnit('SkiErg')).toBe('m');
+    expect(guessUnit('Tapis de course')).toBe('km');
+  });
+
+  it('lit les séries selon le type et l’unité de l’exercice', () => {
+    expect(kindOf(ex('Vélo'))).toBe('cardio');
+    expect(kindOf(ex('Vélo', 'reps'))).toBe('reps');
+    expect(formatOf(ex('Vélo'))).toEqual({ timed: true, unit: 'km' });
+    expect(formatOf({ ...ex('Vélo'), unit: 'floors' })).toEqual({ timed: true, unit: 'floors' });
+    expect(formatOf(ex('Circuit', 'cardio'))).toEqual({ timed: true, unit: 'km' });
+    expect(formatOf(ex('Gainage'))).toEqual(TIMED_FORMAT);
+    expect(formatOf(ex('Squat'))).toEqual(REPS_FORMAT);
+    expect(formatOf(undefined)).toEqual(REPS_FORMAT);
   });
 });
 
@@ -306,6 +415,67 @@ describe('séance', () => {
     expect(countLoadedSets([next], 'pullup')).toBe(0);
     // Rien à convertir : la séance est renvoyée telle quelle.
     expect(weightsAsAid(next, 'pullup')).toBe(next);
+  });
+
+  it('pré-remplit un exercice cardio avec la durée et la distance, sans charge', () => {
+    const hist = historyIndex([workout(1, 'bike', [cardio(2.8, 600), cardio(null, 300)])]).get('bike');
+    const entry = buildEntry('bike', hist, 'cardio');
+    expect(entry.sets.map((s) => [s.weight, s.reps, s.distance])).toEqual([
+      [null, 600, 2.8],
+      [null, 300, undefined],
+    ]);
+    expect('distance' in entry.sets[1]).toBe(false);
+    // Hors cardio, la distance n'est pas reprise.
+    expect('distance' in buildEntry('bike', hist, 'timed').sets[0]).toBe(false);
+
+    const more = addSet(workout(2, 'bike', [cardio(2.8, 600, false)]), 'e2');
+    expect(more.exercises[0].sets[1]).toMatchObject({ reps: 600, distance: 2.8, done: false });
+  });
+
+  it('enregistre la distance d’une série cardio quand elle est notée', () => {
+    const w: Workout = { ...workout(1, 'bike', [cardio(2.8, 600), { ...set(null, 300), distance: undefined }]), endedAt: null };
+    const saved = finalize(w, false, DAY + 1000)!.exercises[0].sets;
+    expect(saved[0].distance).toBe(2.8);
+    expect('distance' in saved[1]).toBe(false);
+  });
+
+  it('retire le pré-remplissage qui n’a plus de sens quand un exercice change de type', () => {
+    const w = workout(1, 'x', [set(-20, 8, true), set(-20, 8, false), set(10, 8, false)]);
+    const values = (next: Workout) => next.exercises[0].sets.map((s) => [s.weight, s.reps]);
+    // Quitter « assisté » : l'aide en attente disparaît, pas celle des séries validées.
+    expect(values(retypePending(w, 'x', 'assisted', 'reps'))).toEqual([
+      [-20, 8],
+      [null, 8],
+      [10, 8],
+    ]);
+    // Passer en cardio : plus de charge, et les répétitions ne deviennent pas des secondes.
+    expect(values(retypePending(w, 'x', 'reps', 'cardio'))).toEqual([
+      [-20, 8],
+      [null, null],
+      [null, null],
+    ]);
+    // Quitter le cardio : la distance et le chrono en attente disparaissent.
+    const bike = workout(1, 'x', [cardio(2.8, 600), { ...cardio(2.8, 600, false), timerAt: 5 }]);
+    const back = retypePending(bike, 'x', 'cardio', 'reps').exercises[0].sets;
+    expect(back[0]).toBe(bike.exercises[0].sets[0]);
+    expect(back[1]).toMatchObject({ weight: null, reps: null, done: false });
+    expect('distance' in back[1]).toBe(false);
+    expect('timerAt' in back[1]).toBe(false);
+    // De « durée » à « cardio », des secondes restent des secondes : rien ne change.
+    const plank = workout(1, 'x', [set(null, 45, false)]);
+    expect(retypePending(plank, 'x', 'timed', 'cardio')).toBe(plank);
+    expect(retypePending(w, 'autre', 'reps', 'cardio')).toBe(w);
+  });
+
+  it('retient la durée visée quand le chrono d’un cardio est arrêté juste après', () => {
+    expect(timerResult(604, 600, true)).toBe(600);
+    expect(timerResult(600 + GOAL_GRACE + 1, 600, true)).toBe(600 + GOAL_GRACE + 1);
+    expect(timerResult(598, 600, true)).toBe(598);
+    // Une durée visée avec des secondes est un temps à battre : elle n'est pas arrondie.
+    expect(timerResult(1512, 1508, true)).toBe(1512);
+    // Hors cardio, chaque seconde tenue compte.
+    expect(timerResult(62, 60, false)).toBe(62);
+    expect(timerResult(0.2, null, true)).toBe(1);
   });
 
   it('arrête une séance oubliée à sa dernière série validée', () => {
@@ -402,6 +572,26 @@ describe('sauvegarde', () => {
     expect(backup.workouts[0].exercises[0].sets[0].weight).toBe(-20);
   });
 
+  it('conserve l’unité et les distances du cardio', () => {
+    const backup = parseBackup(
+      JSON.stringify({
+        app: 'forge',
+        version: 1,
+        exercises: [
+          { id: 'a', name: 'Escalier', kind: 'cardio', unit: 'floors' },
+          { id: 'b', name: 'Vélo', kind: 'cardio', unit: 'lieues' },
+        ],
+        workouts: [workout(1, 'a', [cardio(45, 600), { ...set(null, 300), distance: -3 }])],
+      }),
+    );
+    expect(backup.exercises[0]).toMatchObject({ kind: 'cardio', unit: 'floors' });
+    expect(backup.exercises[1].kind).toBe('cardio');
+    expect('unit' in backup.exercises[1]).toBe(false);
+    const sets = backup.workouts[0].exercises[0].sets;
+    expect(sets[0]).toMatchObject({ reps: 600, distance: 45 });
+    expect('distance' in sets[1]).toBe(false);
+  });
+
   it('rappelle de sauvegarder quand des séances ne sont dans aucune sauvegarde', () => {
     const now = 100 * DAY;
     const some = (...days: number[]) => days.map((d) => workout(d, 'a', [set(60, 10)]));
@@ -421,8 +611,10 @@ describe('sauvegarde', () => {
 });
 
 describe('groupes musculaires', () => {
-  it('reconnaît tous les exercices proposés', () => {
-    expect(SUGGESTIONS.filter((name) => guessMuscles(name).length === 0)).toEqual([]);
+  it('reconnaît tous les exercices proposés, par leurs muscles ou comme cardio', () => {
+    const cardioNames = SUGGESTIONS.filter((name) => guessKind(name) === 'cardio');
+    expect(cardioNames).toHaveLength(8);
+    expect(SUGGESTIONS.filter((name) => guessMuscles(name).length === 0 && !cardioNames.includes(name))).toEqual([]);
   });
 
   it('déduit les groupes du nom, sans accents ni casse', () => {
@@ -512,6 +704,16 @@ describe('objectif du jour', () => {
     const long = historyIndex([workout(1, 'x', [set(10, 58)])]).get('x');
     expect(nextTarget(long, 'timed')).toEqual({ kind: 'reps', text: 'tenir 1:03 à 10 kg' });
   });
+
+  it('donne en cardio la meilleure série de la dernière fois à battre', () => {
+    const hist = historyIndex([workout(1, 'x', [cardio(2.8, 600), cardio(1, 300)])]).get('x');
+    expect(nextTarget(hist, 'cardio', 'km')).toEqual({ kind: 'reps', text: 'battre 2,8 km en 10 min' });
+    const stairs = historyIndex([workout(1, 'x', [cardio(45, 462)])]).get('x');
+    expect(nextTarget(stairs, 'cardio', 'floors')).toEqual({ kind: 'reps', text: 'battre 45 étages en 7:42' });
+    // Sans distance notée : la plus longue durée, à refaire.
+    const free = historyIndex([workout(1, 'x', [cardio(null, 300), cardio(null, 900)])]).get('x');
+    expect(nextTarget(free, 'cardio')).toEqual({ kind: 'reps', text: 'refaire 15 min' });
+  });
 });
 
 describe('tendance', () => {
@@ -546,10 +748,10 @@ describe('tendance', () => {
 });
 
 describe('bilan de séance', () => {
-  const delta = (before: WorkoutSet[] | null, after: WorkoutSet[], timed = false) => {
+  const delta = (before: WorkoutSet[] | null, after: WorkoutSet[], format: SetFormat = REPS_FORMAT) => {
     const workouts = [...(before ? [workout(1, 'x', before)] : []), workout(2, 'x', after)];
     const { sessions } = historyIndex(workouts).get('x')!;
-    return sessionDelta(sessions[sessions.length - 1], sessions[sessions.length - 2], timed);
+    return sessionDelta(sessions[sessions.length - 1], sessions[sessions.length - 2], format);
   };
 
   it('signale un exercice réalisé pour la première fois', () => {
@@ -576,7 +778,20 @@ describe('bilan de séance', () => {
   });
 
   it('compte en secondes pour un exercice chronométré', () => {
-    expect(delta([set(null, 45)], [set(null, 50)], true)).toEqual({ dir: 'up', text: '+5 s' });
+    expect(delta([set(null, 45)], [set(null, 50)], TIMED_FORMAT)).toEqual({ dir: 'up', text: '+5 s' });
+  });
+
+  it('compare en cardio la distance, puis le temps à distance égale', () => {
+    const km = cardioFormat('km');
+    expect(delta([cardio(2.8, 600)], [cardio(3, 600)], km)).toEqual({ dir: 'up', text: '+0,2 km' });
+    expect(delta([cardio(3, 600)], [cardio(2.8, 600)], km)).toEqual({ dir: 'down', text: '−0,2 km' });
+    // Même distance : moins de temps, c'est mieux.
+    expect(delta([cardio(10, 1500)], [cardio(10, 1450)], km)).toEqual({ dir: 'up', text: '50 s de moins' });
+    expect(delta([cardio(10, 1500)], [cardio(10, 1620)], km)).toEqual({ dir: 'down', text: '2 min de plus' });
+    expect(delta([cardio(2.8, 600)], [cardio(2.8, 600)], km)).toEqual({ dir: 'flat', text: 'Identique' });
+    // Sans distance notée : on compare les durées.
+    expect(delta([cardio(null, 600)], [cardio(null, 720)], km)).toEqual({ dir: 'up', text: '+2 min' });
+    expect(delta([cardio(40, 600)], [cardio(45, 600)], cardioFormat('floors'))).toEqual({ dir: 'up', text: '+5 étages' });
   });
 
   it('dresse le bilan d’une séance, exercice par exercice', () => {
@@ -597,7 +812,7 @@ describe('bilan de séance', () => {
       ],
     };
     const workouts = [first, second];
-    const rows = sessionReview(second, historyIndex(workouts), (id) => id === 'plank');
+    const rows = sessionReview(second, historyIndex(workouts), (id) => (id === 'plank' ? TIMED_FORMAT : REPS_FORMAT));
     expect(rows).toEqual([
       { exerciseId: 'bench', delta: { dir: 'up', text: '+2,5 kg' } },
       { exerciseId: 'plank', delta: { dir: 'down', text: '−5 s' } },
@@ -646,13 +861,20 @@ describe('repos par groupe musculaire', () => {
   };
 
   it('place les séries de chaque groupe sur le bon jour', () => {
-    const exercises = [ex('bench', 'Développé couché'), ex('squat', 'Squat'), ex('odd', 'Machine convergente'), ex('none', 'Vélo', { muscles: [] })];
+    const exercises = [
+      ex('bench', 'Développé couché'),
+      ex('squat', 'Squat'),
+      ex('odd', 'Machine convergente'),
+      ex('none', 'Étirements', { muscles: [] }),
+      ex('row', 'Rameur'),
+    ];
     const workouts = [
       session(20, 18, 'squat', [set(100, 5)]),
       session(3, 18, 'bench', [set(60, 8), set(60, 8), set(60, 8, false)]),
       session(1, 19, 'bench', [set(60, 8)]),
       session(1, 20, 'odd', [set(40, 10)]),
       session(1, 21, 'none', [set(null, 20)]),
+      session(1, 22, 'row', [cardio(2000, 480)]),
     ];
     const tl = muscleTimeline(workouts, exercises, 14, now);
     expect(tl.days).toHaveLength(14);
@@ -666,7 +888,7 @@ describe('repos par groupe musculaire', () => {
     // Travaillé il y a 20 jours : hors du calendrier, mais la date reste connue.
     expect(tl.rows[2].cells.every((c) => c.sets === 0)).toBe(true);
     expect(tl.rows[2].lastAt).toBe(workouts[0].endedAt);
-    // Seul l'exercice jamais classé est signalé, pas celui marqué « aucun groupe ».
+    // Seul l'exercice jamais classé est signalé : ni celui marqué « aucun groupe », ni le cardio.
     expect(tl.unassigned.map((e) => e.id)).toEqual(['odd']);
   });
 

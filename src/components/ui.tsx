@@ -1,7 +1,7 @@
 // Briques d'interface partagées par tous les écrans.
 import { type ReactNode, type Ref, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { cx, fmtInput, fmtNum, parseNum } from '../lib/format';
+import { cx, fmtDurationInput, fmtInput, fmtNum, parseDuration, parseNum } from '../lib/format';
 import { useScrollMemory } from '../lib/hooks';
 import { goBack, type SheetHandle } from '../lib/router';
 import { useToasts } from '../lib/toast';
@@ -185,38 +185,42 @@ export function Stepper({
   );
 }
 
-/**
- * Champ numérique. Type texte + clavier numérique : le clavier français saisit une
- * virgule, qu'un champ `type="number"` refuse selon les navigateurs.
- */
-export function NumberField({
-  value,
-  onChange,
-  decimal,
-  placeholder,
-  ariaLabel,
-  className,
-  ref,
-}: {
+interface FieldProps {
   value: number | null;
   onChange: (v: number | null) => void;
-  decimal?: boolean;
   placeholder?: string;
   ariaLabel: string;
   className?: string;
   ref?: Ref<HTMLInputElement>;
-}) {
+}
+
+/** Ce qui distingue un champ d'un autre : son clavier, et la façon d'écrire et de lire la valeur. */
+interface Codec {
+  inputMode: 'decimal' | 'numeric';
+  format: (value: number | null) => string;
+  /** Retire du texte en cours de frappe ce que le champ n'accepte pas. */
+  clean: (text: string) => string;
+  parse: (text: string) => number | null;
+}
+
+const noop = () => {};
+
+/**
+ * Champ de saisie d'un nombre. Type texte + clavier numérique : le clavier français saisit une
+ * virgule, qu'un champ `type="number"` refuse selon les navigateurs.
+ */
+function ValueField({ value, onChange, placeholder, ariaLabel, className, ref, codec }: FieldProps & { codec: Codec }) {
   // Texte en cours de frappe ("62," n'est pas encore un nombre) ; `null` hors saisie.
   const [draft, setDraft] = useState<string | null>(null);
   // Vrai juste après la prise de focus : la première frappe remplace alors toute la valeur.
   const fresh = useRef(false);
-  const shown = draft ?? fmtInput(value);
+  const shown = draft ?? codec.format(value);
   return (
     <input
       ref={ref}
       className={className}
       type="text"
-      inputMode={decimal ? 'decimal' : 'numeric'}
+      inputMode={codec.inputMode}
       enterKeyHint="done"
       autoComplete="off"
       placeholder={placeholder}
@@ -227,34 +231,84 @@ export function NumberField({
         fresh.current = true;
         // Sélection visible de toute la valeur, faite après le tap (qui placerait sinon le curseur).
         const el = e.currentTarget;
-        const atFocus = el.value;
         requestAnimationFrame(() => {
-          if (document.activeElement === el && el.value === atFocus) el.setSelectionRange(0, el.value.length);
+          if (document.activeElement === el && fresh.current) el.setSelectionRange(0, el.value.length);
         });
       }}
       onPointerDown={(e) => {
         // Second tap dans le champ déjà actif : on veut placer le curseur, pas tout remplacer.
         if (document.activeElement === e.currentTarget) fresh.current = false;
       }}
-      onChange={(e) => {
+      // `onInput` et non `onChange` : React tait `onChange` quand la frappe redonne la même valeur
+      // (un « 3 » tapé sur « 3 »), et la frappe suivante passerait encore pour la première.
+      onInput={(e) => {
         const native = e.nativeEvent as InputEvent;
         const typed =
           fresh.current && native.data && (native.inputType === 'insertText' || native.inputType === 'insertCompositionText');
         fresh.current = false;
-        let text = (typed ? native.data! : e.target.value).replace(/[^\d.,]/g, '');
-        if (!decimal) text = text.replace(/[.,]/g, '');
-        // Un seul séparateur décimal, deux décimales au plus.
-        const m = text.match(/^(\d{0,4})(?:([.,])(\d{0,2}))?/);
-        text = m ? m[1] + (m[2] ? m[2] + (m[3] ?? '') : '') : '';
+        const el = e.currentTarget;
+        const text = codec.clean(typed ? native.data! : el.value);
+        // Le champ suit tout de suite le texte retenu, même s'il est identique au précédent.
+        if (el.value !== text) el.value = text;
         setDraft(text);
-        onChange(parseNum(text));
+        onChange(codec.parse(text));
       }}
+      // Champ contrôlé : React attend un `onChange`, la saisie est traitée par `onInput`.
+      onChange={noop}
       onBlur={() => setDraft(null)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();
       }}
     />
   );
+}
+
+/** Un seul séparateur décimal, deux décimales au plus, `digits` chiffres avant. */
+function numberCodec(decimal: boolean, digits: number): Codec {
+  const shape = new RegExp(`^(\\d{0,${digits}})(?:([.,])(\\d{0,2}))?`);
+  return {
+    inputMode: decimal ? 'decimal' : 'numeric',
+    format: fmtInput,
+    clean: (raw) => {
+      let text = raw.replace(/[^\d.,]/g, '');
+      if (!decimal) text = text.replace(/[.,]/g, '');
+      const m = text.match(shape);
+      return m ? m[1] + (m[2] ? m[2] + (m[3] ?? '') : '') : '';
+    },
+    parse: parseNum,
+  };
+}
+
+const NUMBER_CODECS = new Map<string, Codec>();
+
+/** Champ numérique : entier, ou décimal avec `decimal`. `digits` : chiffres acceptés avant la virgule. */
+export function NumberField({ decimal = false, digits = 4, ...props }: FieldProps & { decimal?: boolean; digits?: number }) {
+  const key = `${decimal}-${digits}`;
+  let codec = NUMBER_CODECS.get(key);
+  if (!codec) {
+    codec = numberCodec(decimal, digits);
+    NUMBER_CODECS.set(key, codec);
+  }
+  return <ValueField {...props} codec={codec} />;
+}
+
+const DURATION_CODEC: Codec = {
+  // Clavier décimal : sa virgule (ou son point) sert de deux-points entre minutes et secondes.
+  inputMode: 'decimal',
+  format: fmtDurationInput,
+  clean: (raw) => {
+    const m = raw
+      .replace(/[^\d.,:]/g, '')
+      .replace(/[.,]/g, ':')
+      .match(/^(\d{0,3})(?:(:)(\d{0,2}))?/);
+    return m ? m[1] + (m[2] ? ':' + (m[3] ?? '') : '') : '';
+  },
+  parse: parseDuration,
+};
+
+/** Durée saisie en minutes ("10"), ou en minutes et secondes ("7:42"). La valeur est en secondes. */
+export function DurationField(props: FieldProps) {
+  return <ValueField {...props} codec={DURATION_CODEC} />;
 }
 
 // ---------- Panneaux ----------

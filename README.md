@@ -3,9 +3,9 @@
 Application de suivi de séances de musculation, pensée pour le téléphone (PWA installable, utilisable sans réseau).
 
 - **Séance en direct** : chrono de séance, ajout d'un exercice par son nom, séries poids × répétitions, chrono de récup avec bip et vibration.
-- **Trois types de séries** : charge × reps (sans charge : poids du corps), assisté (la charge est une aide, comptée en négatif : moins il y en a, mieux c'est) et durée (un chrono par série, pour le gainage).
+- **Quatre types de séries** : charge × reps (sans charge : poids du corps), assisté (la charge est une aide, comptée en négatif : moins il y en a, mieux c'est), durée (un chrono par série, pour le gainage) et cardio (durée en minutes et distance en km, en mètres ou en étages, avec un chrono qui signale la durée visée : vélo, tapis, rameur, escalier…).
 - **Pré-remplissage** : un exercice ajouté reprend ce qui a été fait la dernière fois.
-- **Objectif du jour** : pour chaque exercice, une rep de plus ou la charge au-dessus, d'après tes dernières séances.
+- **Objectif du jour** : pour chaque exercice, une rep de plus ou la charge au-dessus, d'après tes dernières séances ; en cardio, la distance et le temps de la dernière fois à battre.
 - **Notes** : un texte libre par exercice (réglages de la machine, prise…), affiché pendant la séance.
 - **Bilan de séance** : à la fin, chaque exercice est comparé à la fois précédente.
 - **Bibliothèque d'exercices** : historique, records, graphique de progression et tendance pour chaque exercice.

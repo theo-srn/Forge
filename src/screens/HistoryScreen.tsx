@@ -5,9 +5,18 @@ import { Icon } from '../components/Icon';
 import { ConfirmSheet, Empty, IconButton, Kg, Screen, Sheet, SheetAction, Tile, TopBar } from '../components/ui';
 import { WorkoutEditor } from '../components/WorkoutEditor';
 import { WorkoutRow } from '../components/WorkoutRow';
-import { describeSet, fmtDateLong, fmtDuration, fmtMonth, fmtTime } from '../lib/format';
+import {
+  describeSet,
+  fmtDateLong,
+  fmtDuration,
+  fmtMonth,
+  fmtSpeed,
+  fmtTime,
+  REPS_FORMAT,
+  speedOf,
+} from '../lib/format';
 import { sessionReview } from '../lib/insights';
-import { kindOf } from '../lib/kind';
+import { formatOf, kindOf } from '../lib/kind';
 import { goBack, navigate, useSheet } from '../lib/router';
 import { historyIndex, prLabel, summarize, workoutFlags } from '../lib/stats';
 import { deleteWorkout, saveWorkout, useStore } from '../lib/store';
@@ -76,16 +85,14 @@ function ViewWorkout({ workout, onEdit }: { workout: Workout; onEdit: () => void
   const workouts = useStore((s) => s.workouts);
   const exercises = useStore((s) => s.exercises);
   const names = useMemo(() => new Map(exercises.map((e) => [e.id, e.name])), [exercises]);
-  const timedIds = useMemo(
-    () => new Set(exercises.filter((e) => kindOf(e) === 'timed').map((e) => e.id)),
-    [exercises],
-  );
+  const formats = useMemo(() => new Map(exercises.map((e) => [e.id, formatOf(e)])), [exercises]);
   const index = historyIndex(workouts);
   const flags = workoutFlags(workout, index);
   const sum = useMemo(() => summarize(workout), [workout]);
   const review = useMemo(
-    () => sessionReview(workout, index, (id) => timedIds.has(id)).filter((r) => names.has(r.exerciseId)),
-    [workout, index, timedIds, names],
+    () =>
+      sessionReview(workout, index, (id) => formats.get(id) ?? REPS_FORMAT).filter((r) => names.has(r.exerciseId)),
+    [workout, index, formats, names],
   );
   const progress = review.filter((r) => r.delta.dir === 'up').length;
   const compared = review.filter((r) => r.delta.dir !== 'new').length;
@@ -151,15 +158,20 @@ function ViewWorkout({ workout, onEdit }: { workout: Workout; onEdit: () => void
           <ol className="set-list">
             {entry.sets.map((s, i) => {
               const pr = flags.get(s.id);
-              const timed = timedIds.has(entry.exerciseId);
+              const format = formats.get(entry.exerciseId) ?? REPS_FORMAT;
+              const speed =
+                format.unit && s.distance && s.reps ? fmtSpeed(speedOf(s.distance, s.reps, format.unit), format.unit) : null;
               return (
                 <li key={s.id}>
                   <span className="set-num">{i + 1}</span>
-                  <span className="set-value">{describeSet(s.weight, s.reps, timed)}</span>
+                  <span className="set-value">
+                    {describeSet(s.weight, s.reps, format, s.distance)}
+                    {speed && <small>{speed}</small>}
+                  </span>
                   {pr && (
                     <span className="pr-chip">
                       <Icon name="trophy" size={14} />
-                      {prLabel(pr, s.weight ?? 0, timed)}
+                      {prLabel(pr, s.weight ?? 0, format)}
                     </span>
                   )}
                 </li>

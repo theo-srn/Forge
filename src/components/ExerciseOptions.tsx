@@ -1,15 +1,15 @@
-// Réglages d'un exercice partagés par sa fiche et par la séance : type de séries et note.
+// Réglages d'un exercice partagés par sa fiche et par la séance : type de séries, unité et note.
 import { useEffect, useRef, useState } from 'react';
 import { NOTE_MAX } from '../lib/backup';
 import { plural } from '../lib/format';
-import { KIND_HINT, kindOf, KINDS } from '../lib/kind';
+import { KIND_HINT, kindOf, KINDS, unitOf, UNITS } from '../lib/kind';
 import { type SheetHandle, useSheet } from '../lib/router';
-import { loadedSetCount, setExerciseKind, setExerciseNote } from '../lib/store';
+import { loadedSetCount, setExerciseKind, setExerciseNote, setExerciseUnit } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { Exercise, ExerciseKind } from '../lib/types';
 import { ConfirmSheet, Segmented, Sheet } from './ui';
 
-/** Choix du type de séries : reps, assisté ou durée. */
+/** Choix du type de séries : reps, assisté, durée ou cardio — et, en cardio, de ce que compte la machine. */
 export function KindRow({ exercise }: { exercise: Exercise }) {
   const kind = kindOf(exercise);
   const confirm = useSheet();
@@ -36,6 +36,20 @@ export function KindRow({ exercise }: { exercise: Exercise }) {
         </span>
         <Segmented label="Type de séries" value={kind} onChange={choose} options={KINDS} />
       </div>
+      {kind === 'cardio' && (
+        <div className="row kind-row">
+          <span className="row-text">
+            <strong>Distance comptée en</strong>
+            <small>Ce qu'affiche la machine. Changer d'unité ne convertit pas les valeurs déjà saisies.</small>
+          </span>
+          <Segmented
+            label="Unité de distance"
+            value={unitOf(exercise)}
+            onChange={(unit) => setExerciseUnit(exercise.id, unit)}
+            options={UNITS}
+          />
+        </div>
+      )}
       <ConfirmSheet
         sheet={confirm}
         title="Passer en assisté ?"

@@ -23,16 +23,20 @@ import {
   fmtClock,
   fmtDate,
   fmtDateWeekday,
+  fmtDistance,
+  fmtEffort,
   fmtLoad,
   fmtNum,
   fmtRelative,
   fmtSeconds,
   fmtSigned,
+  fmtSpeed,
   plural,
   shortSet,
+  speedOf,
 } from '../lib/format';
 import { trend } from '../lib/insights';
-import { kindOf } from '../lib/kind';
+import { formatOf } from '../lib/kind';
 import { muscleLabel, MUSCLES, musclesOf } from '../lib/muscles';
 import { goBack, navigate, useSheet } from '../lib/router';
 import { searchExercises } from '../lib/search';
@@ -46,7 +50,7 @@ import {
   useStore,
 } from '../lib/store';
 import { toast } from '../lib/toast';
-import type { Exercise, MuscleId } from '../lib/types';
+import type { CardioUnit, Exercise, MuscleId } from '../lib/types';
 
 export function ExercisesScreen() {
   const exercises = useStore((s) => s.exercises);
@@ -133,14 +137,19 @@ export function ExercisesScreen() {
             const hist = index.get(e.id);
             const used = lastUsed.get(e.id);
             const best = hist?.bests;
-            // Repère affiché à droite : durée, charge (ou aide) record, sinon répétitions.
+            const { timed, unit } = formatOf(e);
+            // Repère affiché à droite : distance ou durée, charge (ou aide) record, sinon répétitions.
             const value = !best
               ? null
-              : kindOf(e) === 'timed'
-                ? fmtSeconds(best.reps)
-                : best.weight !== 0
-                  ? fmtLoad(best.weight)
-                  : `${best.weightReps} reps`;
+              : unit
+                ? best.distance > 0
+                  ? fmtDistance(best.distance, unit)
+                  : fmtEffort(best.reps)
+                : timed
+                  ? fmtSeconds(best.reps)
+                  : best.weight !== 0
+                    ? fmtLoad(best.weight)
+                    : `${best.weightReps} reps`;
             return (
               <button key={e.id} className="card list-row" onClick={() => navigate(`/exercices/${e.id}`)}>
                 <span className="list-text">
@@ -165,7 +174,7 @@ export function ExercisesScreen() {
 
 // ---------- Fiche d'un exercice ----------
 
-type Metric = 'weight' | 'e1rm' | 'volume' | 'maxReps' | 'totalReps';
+type Metric = 'weight' | 'e1rm' | 'volume' | 'maxReps' | 'totalReps' | 'distance' | 'speed' | 'minutes';
 
 const TREND_ICON = { up: 'trendUp', down: 'trendDown', flat: 'trendFlat' } as const;
 
@@ -181,18 +190,30 @@ const METRICS: Record<Metric, MetricInfo> = {
   volume: { label: 'Volume', title: 'Volume par séance (charge × reps)', unit: 'kg' },
   maxReps: { label: 'Reps max', title: 'Meilleure série par séance', unit: 'reps' },
   totalReps: { label: 'Reps totales', title: 'Répétitions totales par séance', unit: 'reps' },
+  distance: { label: 'Distance', title: 'Distance par séance', unit: 'km' },
+  speed: { label: 'Vitesse', title: 'Vitesse moyenne par séance', unit: 'km/h' },
+  minutes: { label: 'Durée', title: 'Durée par séance', unit: 'min' },
 };
 
-/** Libellés d'une mesure, adaptés aux exercices chronométrés et assistés. */
-function metricInfo(metric: Metric, timed: boolean, aid: boolean): MetricInfo {
+/** Libellés d'une mesure, adaptés aux exercices chronométrés et assistés, et à l'unité en cardio. */
+function metricInfo(metric: Metric, timed: boolean, aid: boolean, unit: CardioUnit | null): MetricInfo {
+  if (metric === 'distance' && unit === 'floors') return { label: 'Étages', title: 'Étages par séance', unit: 'étages' };
+  if (metric === 'distance' && unit === 'm') return { ...METRICS.distance, unit: 'm' };
+  if (metric === 'speed' && unit === 'floors') return { ...METRICS.speed, unit: 'étages/min' };
   if (timed && metric === 'maxReps') return { label: 'Durée max', title: 'Meilleure série par séance', unit: 's' };
   if (timed && metric === 'totalReps') return { label: 'Durée totale', title: 'Durée totale par séance', unit: 's' };
   if (aid && metric === 'weight') return { label: 'Charge', title: 'Charge par séance (aide en négatif)', unit: 'kg' };
   return METRICS[metric];
 }
 
-function metricValue(metric: Metric, s: ExerciseHistory['sessions'][number]): number {
+function metricValue(metric: Metric, s: ExerciseHistory['sessions'][number], unit: CardioUnit | null): number {
   switch (metric) {
+    case 'distance':
+      return s.distance;
+    case 'speed':
+      return speedOf(s.distance, s.distanceSeconds, unit ?? 'km');
+    case 'minutes':
+      return s.totalReps / 60;
     case 'weight':
       return s.topWeight;
     case 'e1rm':
@@ -226,10 +247,15 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
   const hist = historyIndex(workouts).get(exercise.id);
   const sessions = hist?.sessions ?? [];
   const bests = hist?.bests;
-  const timed = kindOf(exercise) === 'timed';
-  const weighted = !timed && !!bests && bests.weight > 0;
+  const format = formatOf(exercise);
+  const unit = format.unit;
+  // Chronométré au sens strict (gainage) : le cardio a ses propres mesures.
+  const timed = format.timed && !unit;
+  const weighted = !format.timed && !!bests && bests.weight > 0;
   // Des séances avec aide : la courbe de charge reste parlante, même sans charge positive.
-  const aid = !timed && sessions.some((s) => s.topWeight < 0);
+  const aid = !format.timed && sessions.some((s) => s.topWeight < 0);
+  // Cardio dont la distance a été notée au moins une fois : elle a alors sa tuile et ses courbes.
+  const tracked = !!unit && !!bests && bests.distance > 0;
 
   const menu = useSheet();
   const noteSheet = useSheet();
@@ -237,22 +263,31 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
   const muscleSheet = useSheet();
   const [renaming, setRenaming] = useState<string | null>(null);
   const [metricChoice, setMetric] = useState<Metric | null>(null);
-  const options: Metric[] = weighted
-    ? ['weight', 'e1rm', 'volume']
-    : aid
-      ? ['weight', 'maxReps', 'totalReps']
-      : ['maxReps', 'totalReps'];
+  const options: Metric[] = unit
+    ? tracked
+      ? ['distance', 'speed', 'minutes']
+      : ['minutes']
+    : weighted
+      ? ['weight', 'e1rm', 'volume']
+      : aid
+        ? ['weight', 'maxReps', 'totalReps']
+        : ['maxReps', 'totalReps'];
   const metric = metricChoice && options.includes(metricChoice) ? metricChoice : options[0];
-  const info = metricInfo(metric, timed, aid);
+  const info = metricInfo(metric, timed, aid, unit);
 
-  const points = useMemo<ChartPoint[]>(
-    () => sessions.map((s) => ({ t: s.date, v: metricValue(metric, s) })),
-    [sessions, metric],
-  );
-  const unit = info.unit;
-  const evolution = useMemo(() => trend(points, unit), [points, unit]);
-  const formatValue = (v: number) =>
-    unit === 's' ? fmtSeconds(v) : `${fmtSigned(v, metric === 'volume' ? 0 : 1)} ${unit}`;
+  const points = useMemo<ChartPoint[]>(() => {
+    // Distance et vitesse : seulement les séances où la distance a été notée.
+    const shown = metric === 'distance' || metric === 'speed' ? sessions.filter((s) => s.distance > 0) : sessions;
+    return shown.map((s) => ({ t: s.date, v: metricValue(metric, s, unit) }));
+  }, [sessions, metric, unit]);
+  const evolution = useMemo(() => trend(points, info.unit), [points, info.unit]);
+  const formatValue = (v: number) => {
+    if (metric === 'distance' && unit) return fmtDistance(v, unit);
+    if (metric === 'speed' && unit) return fmtSpeed(v, unit);
+    if (metric === 'minutes') return fmtEffort(v * 60);
+    if (info.unit === 's') return fmtSeconds(v);
+    return `${fmtSigned(v, metric === 'volume' ? 0 : 1)} ${info.unit}`;
+  };
 
   const rest = exercise.restSeconds ?? defaultRest;
   const setRest = (seconds: number) => setExerciseRest(exercise.id, Math.min(600, Math.max(15, seconds)));
@@ -320,8 +355,24 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
         </Empty>
       ) : (
         <>
-          <div className={weighted ? 'tiles tiles-3' : 'tiles tiles-2'}>
-            {weighted && bests ? (
+          <div className={weighted || tracked ? 'tiles tiles-3' : 'tiles tiles-2'}>
+            {unit && bests ? (
+              <>
+                {tracked && (
+                  <Tile
+                    label={unit === 'floors' ? 'Étages max' : 'Distance max'}
+                    value={
+                      <>
+                        {fmtNum(bests.distance, unit === 'km' ? 2 : 0)}
+                        <small> {unit === 'floors' ? 'étages' : unit}</small>
+                      </>
+                    }
+                    sub={fmtDate(bests.distanceDate)}
+                  />
+                )}
+                <Tile label="Durée max" value={fmtEffort(bests.reps)} sub={fmtDate(bests.repsDate)} />
+              </>
+            ) : weighted && bests ? (
               <>
                 <Tile
                   label="Record"
@@ -344,12 +395,14 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
             <Tile label="Séances" value={sessions.length} sub={`depuis le ${fmtDate(sessions[0].date)}`} />
           </div>
 
-          <Segmented
-            label="Mesure affichée"
-            value={metric}
-            onChange={setMetric}
-            options={options.map((m) => ({ value: m, label: metricInfo(m, timed, aid).label }))}
-          />
+          {options.length > 1 && (
+            <Segmented
+              label="Mesure affichée"
+              value={metric}
+              onChange={setMetric}
+              options={options.map((m) => ({ value: m, label: metricInfo(m, timed, aid, unit).label }))}
+            />
+          )}
           <section className="card chart-card">
             <div className="chart-head">
               <h2 className="chart-title">{info.title}</h2>
@@ -426,11 +479,15 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
                 <span className="hist-head">
                   <strong>{fmtDateWeekday(s.date)}</strong>
                   <small>
-                    {weighted
-                      ? `${fmtNum(s.volume, 0)} kg de volume`
-                      : timed
-                        ? `${fmtSeconds(s.totalReps)} au total`
-                        : `${s.totalReps} reps au total`}
+                    {unit
+                      ? s.distance > 0
+                        ? `${fmtDistance(s.distance, unit)} en ${fmtEffort(s.totalReps)}`
+                        : `${fmtEffort(s.totalReps)} au total`
+                      : weighted
+                        ? `${fmtNum(s.volume, 0)} kg de volume`
+                        : timed
+                          ? `${fmtSeconds(s.totalReps)} au total`
+                          : `${s.totalReps} reps au total`}
                   </small>
                 </span>
                 <span className="chips">
@@ -438,10 +495,10 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
                     <span
                       key={set.setId}
                       className={set.pr ? 'chip is-pr' : 'chip'}
-                      title={set.pr ? prLabel(set.pr, set.weight, timed) : undefined}
+                      title={set.pr ? prLabel(set.pr, set.weight, format) : undefined}
                     >
                       {set.pr && <Icon name="trophy" size={13} />}
-                      {shortSet(set.weight, set.reps, timed)}
+                      {shortSet(set.weight, set.reps, format, set.distance)}
                     </span>
                   ))}
                 </span>

@@ -18,8 +18,12 @@ export type MuscleId =
  * `reps` : charge × répétitions (sans charge : poids du corps).
  * `assisted` : la charge saisie est une aide.
  * `timed` : durée tenue, en secondes.
+ * `cardio` : durée d'effort et distance parcourue (vélo, tapis, rameur, escalier…).
  */
-export type ExerciseKind = 'reps' | 'assisted' | 'timed';
+export type ExerciseKind = 'reps' | 'assisted' | 'timed' | 'cardio';
+
+/** Ce que compte une machine de cardio : des kilomètres, des mètres ou des étages. */
+export type CardioUnit = 'km' | 'm' | 'floors';
 
 export interface Exercise {
   id: ID;
@@ -31,6 +35,8 @@ export interface Exercise {
   muscles?: MuscleId[];
   /** Type de séries choisi à la main. Absent : il est déduit du nom. */
   kind?: ExerciseKind;
+  /** Unité de distance d'un exercice cardio, choisie à la main. Absente : elle est déduite du nom. */
+  unit?: CardioUnit;
   /** Note libre : réglages de la machine, prise, repères. */
   note?: string;
 }
@@ -39,12 +45,14 @@ export interface WorkoutSet {
   id: ID;
   /** Charge en kg : positive = charge ou lest, négative = aide, `null` = poids du corps. */
   weight: number | null;
-  /** Répétitions, ou secondes tenues pour un exercice chronométré. */
+  /** Répétitions, ou durée en secondes pour un exercice chronométré ou cardio. */
   reps: number | null;
+  /** Cardio : distance parcourue (ou étages montés), dans l'unité de l'exercice. */
+  distance?: number;
   done: boolean;
   /** Moment où la série a été validée pendant la séance. */
   doneAt?: number;
-  /** Chrono de série en cours (exercice chronométré) : heure de départ. */
+  /** Chrono de série en cours (exercice chronométré ou cardio) : heure de départ. */
   timerAt?: number;
 }
 

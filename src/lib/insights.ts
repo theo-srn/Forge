@@ -1,9 +1,20 @@
 // Repères de progression calculés à partir de l'historique :
 // objectif du jour, tendance, bilan de séance, régularité et repos par groupe musculaire.
-import { daysAgo, fmtKg, fmtNum, fmtSeconds, plural } from './format';
+import {
+  daysAgo,
+  fmtDistance,
+  fmtEffort,
+  fmtKg,
+  fmtNum,
+  fmtSeconds,
+  plural,
+  REPS_FORMAT,
+  type SetFormat,
+} from './format';
+import { kindOf } from './kind';
 import { MUSCLES, muscleLabel, musclesOf } from './muscles';
 import type { ExerciseHistory, ExerciseSession } from './stats';
-import type { Exercise, ExerciseKind, ID, MuscleId, Workout } from './types';
+import type { CardioUnit, Exercise, ExerciseKind, ID, MuscleId, Workout } from './types';
 
 const DAY = 86_400_000;
 
@@ -40,12 +51,25 @@ function weightStep(sessions: ExerciseSession[], aid: boolean): number | null {
  *
  * Avec une aide (charge négative), « monter la charge » revient à réduire l'aide.
  * Pour un exercice chronométré, on vise 5 secondes de plus que la meilleure série.
+ * En cardio, la série la plus longue de la dernière fois sert de repère à battre : plus de
+ * distance dans le même temps, ou la même distance en moins de temps.
  */
-export function nextTarget(hist: ExerciseHistory | undefined, kind: ExerciseKind = 'reps'): Target | null {
+export function nextTarget(
+  hist: ExerciseHistory | undefined,
+  kind: ExerciseKind = 'reps',
+  unit: CardioUnit = 'km',
+): Target | null {
   const sessions = hist?.sessions ?? [];
   const last = sessions[sessions.length - 1];
   if (!last) return null;
   const weight = last.topWeight;
+
+  if (kind === 'cardio') {
+    const ref = last.sets.reduce((a, b) => (b.distance > a.distance || (b.distance === a.distance && b.reps > a.reps) ? b : a));
+    const time = fmtEffort(ref.reps);
+    if (ref.distance <= 0) return { kind: 'reps', text: `refaire ${time}` };
+    return { kind: 'reps', text: `battre ${fmtDistance(ref.distance, unit)} en ${time}` };
+  }
 
   if (kind === 'timed') {
     const goal = fmtSeconds(Math.max(...workReps(last)) + TIMED_STEP);
@@ -140,11 +164,33 @@ export interface Delta {
 const withSign = (d: number, text: string) => `${d > 0 ? '+' : '−'}${text}`;
 
 /**
+ * Cardio : à distance égale, le temps départage (moins, c'est mieux) ; sinon c'est la distance
+ * qui compte. Sans distance notée des deux côtés, on compare les durées.
+ */
+function cardioDelta(curr: ExerciseSession, prev: ExerciseSession, unit: CardioUnit): Delta {
+  const dt = curr.totalReps - prev.totalReps;
+  if (curr.distance > 0 && prev.distance > 0) {
+    const dd = Math.round((curr.distance - prev.distance) * 100) / 100;
+    if (dd !== 0) return { dir: dd > 0 ? 'up' : 'down', text: withSign(dd, fmtDistance(Math.abs(dd), unit)) };
+    if (dt !== 0) return { dir: dt < 0 ? 'up' : 'down', text: `${fmtEffort(Math.abs(dt))} de ${dt < 0 ? 'moins' : 'plus'}` };
+    return { dir: 'flat', text: 'Identique' };
+  }
+  if (dt !== 0) return { dir: dt > 0 ? 'up' : 'down', text: withSign(dt, fmtEffort(Math.abs(dt))) };
+  return { dir: 'flat', text: 'Identique' };
+}
+
+/**
  * Compare ce qui a été fait sur un exercice à la séance précédente du même exercice :
  * d'abord la charge la plus lourde, puis la meilleure série à cette charge, puis le total.
  */
-export function sessionDelta(curr: ExerciseSession, prev: ExerciseSession | undefined, timed = false): Delta {
+export function sessionDelta(
+  curr: ExerciseSession,
+  prev: ExerciseSession | undefined,
+  format: SetFormat = REPS_FORMAT,
+): Delta {
   if (!prev) return { dir: 'new', text: 'Première fois' };
+  if (format.unit) return cardioDelta(curr, prev, format.unit);
+  const timed = format.timed;
 
   const dw = Math.round((curr.topWeight - prev.topWeight) * 100) / 100;
   if (dw !== 0) {
@@ -174,7 +220,7 @@ export interface ReviewRow {
 export function sessionReview(
   w: Workout,
   index: Map<ID, ExerciseHistory>,
-  isTimed: (exerciseId: ID) => boolean = () => false,
+  formatFor: (exerciseId: ID) => SetFormat = () => REPS_FORMAT,
 ): ReviewRow[] {
   const rows: ReviewRow[] = [];
   const seen = new Set<ID>();
@@ -184,7 +230,7 @@ export function sessionReview(
     const sessions = index.get(entry.exerciseId)?.sessions ?? [];
     const i = sessions.findIndex((s) => s.workoutId === w.id);
     if (i < 0) continue;
-    const delta = sessionDelta(sessions[i], sessions[i - 1], isTimed(entry.exerciseId));
+    const delta = sessionDelta(sessions[i], sessions[i - 1], formatFor(entry.exerciseId));
     rows.push({ exerciseId: entry.exerciseId, delta });
   }
   return rows;
@@ -263,7 +309,7 @@ export interface MuscleTimeline {
   days: number[];
   /** Groupes déjà travaillés au moins une fois, dans l'ordre de `MUSCLES`. */
   rows: MuscleRow[];
-  /** Exercices déjà réalisés dont le groupe n'a pas pu être déduit du nom. */
+  /** Exercices déjà réalisés dont le groupe n'a pas pu être déduit du nom (hors cardio). */
   unassigned: Exercise[];
 }
 
@@ -300,7 +346,8 @@ export function muscleTimeline(
       if (!sets) continue;
 
       const muscles = musclesOf(exercise);
-      if (!muscles.length && exercise.muscles === undefined) unassigned.add(exercise);
+      // Un exercice cardio n'a pas de groupe à renseigner : on ne le réclame pas.
+      if (!muscles.length && exercise.muscles === undefined && kindOf(exercise) !== 'cardio') unassigned.add(exercise);
       const lastAt = doneAt || w.endedAt || w.startedAt;
       for (const id of muscles) {
         let row = rows.get(id);

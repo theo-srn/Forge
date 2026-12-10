@@ -2,37 +2,49 @@
 // Sert à la séance en cours (`live`) comme à la modification d'une séance passée.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { beep, buzz, primeAudio } from '../lib/alert';
-import { cx, describeSet, fmtClock, fmtLoad, fmtRelative, fmtSeconds, shortSet } from '../lib/format';
+import {
+  cx,
+  describeSet,
+  fmtClock,
+  fmtDistance,
+  fmtEffort,
+  fmtLoad,
+  fmtRelative,
+  fmtSeconds,
+  fmtSpeed,
+  type SetFormat,
+  shortSet,
+  speedOf,
+} from '../lib/format';
 import { useLatest, useNow } from '../lib/hooks';
 import { nextTarget } from '../lib/insights';
-import { kindOf } from '../lib/kind';
+import { formatOf, kindOf } from '../lib/kind';
 import { navigate, useSheet } from '../lib/router';
 import { type ExerciseHistory, historyIndex, liveFlags, prLabel, type PRKind } from '../lib/stats';
 import { getState, setExerciseRest, startRest, stopRest, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { Exercise, ID, Workout, WorkoutExercise, WorkoutSet } from '../lib/types';
-import { addSet, moveEntry, patchSet, removeEntry, removeSet } from '../lib/workout';
+import { addSet, moveEntry, patchSet, removeEntry, removeSet, timerResult } from '../lib/workout';
 import { KindRow, NoteSheet } from './ExerciseOptions';
 import { Icon } from './Icon';
-import { IconButton, NumberField, Sheet, SheetAction, Stepper } from './ui';
+import { DurationField, IconButton, NumberField, Sheet, SheetAction, Stepper } from './ui';
 
 interface Handlers {
   patch: (entryId: ID, setId: ID, patch: Partial<WorkoutSet>) => void;
   /** Valide ou dévalide une série. Renvoie `false` si elle ne peut pas être validée (répétitions manquantes). */
   toggle: (entryId: ID, setId: ID) => boolean;
-  /** Lance le chrono d'une série chronométrée. */
+  /** Lance le chrono d'une série chronométrée ou cardio. */
   startTimer: (entryId: ID, setId: ID) => void;
+  /** Arrête le chrono et note la durée, sans valider la série (cardio : la distance reste à saisir). */
+  stopTimer: (entryId: ID, setId: ID) => void;
   add: (entryId: ID) => void;
   entryMenu: (entryId: ID) => void;
   setMenu: (entryId: ID, setId: ID) => void;
   note: (entryId: ID) => void;
 }
 
-/** Secondes écoulées depuis le départ du chrono d'une série (au moins 1). */
-const timerSeconds = (startedAt: number) => Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-
 /**
- * Chrono d'une série chronométrée. Il compte à partir de zéro et signale la durée visée
+ * Chrono d'une série chronométrée ou cardio. Il compte à partir de zéro et signale la durée visée
  * (celle du champ, reprise de la dernière fois) ; l'arrêter enregistre la durée tenue.
  */
 function SetTimer({
@@ -87,27 +99,44 @@ function SetRow({
   pr,
   live,
   assist,
-  timed,
+  format,
   handlers,
 }: {
   entryId: ID;
   set: WorkoutSet;
   index: number;
+  /** Repère affiché quand il n'y a pas de chrono : la série de la dernière fois, ou la vitesse en cardio. */
   prev: string | null;
   pr: string | undefined;
   live: boolean;
   /** La charge saisie est une aide : affichée en positif, enregistrée en négatif. */
   assist: boolean;
-  /** La seconde valeur est une durée en secondes. */
-  timed: boolean;
+  /** Durée en secondes plutôt que répétitions ; en cardio, une distance à la place de la charge. */
+  format: SetFormat;
   handlers: Handlers;
 }) {
+  const rowRef = useRef<HTMLDivElement>(null);
   const repsRef = useRef<HTMLInputElement>(null);
+  const distanceRef = useRef<HTMLInputElement>(null);
+  const { timed, unit } = format;
   const toggle = () => {
-    if (!handlers.toggle(entryId, set.id)) repsRef.current?.focus();
+    if (!handlers.toggle(entryId, set.id)) {
+      repsRef.current?.focus();
+      return;
+    }
+    // Série validée : le clavier se referme (sur iPhone, toucher un bouton ne le fait pas).
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && rowRef.current?.contains(focused)) focused.blur();
   };
+  // Cardio : arrêter le chrono note la durée, puis on passe à la distance, qui reste à saisir.
+  const stop = unit
+    ? () => {
+        handlers.stopTimer(entryId, set.id);
+        distanceRef.current?.focus();
+      }
+    : toggle;
   return (
-    <div className={cx('set-row', live && set.done && 'is-done', !live && 'is-edit')}>
+    <div ref={rowRef} className={cx('set-row', unit && 'is-cardio', live && set.done && 'is-done', !live && 'is-edit')}>
       <button
         className={cx('set-num', pr && 'is-pr')}
         onClick={() => handlers.setMenu(entryId, set.id)}
@@ -117,26 +146,51 @@ function SetRow({
       </button>
       {live &&
         (timed && !set.done ? (
-          <SetTimer set={set} index={index} onStart={() => handlers.startTimer(entryId, set.id)} onStop={toggle} />
+          <SetTimer set={set} index={index} onStart={() => handlers.startTimer(entryId, set.id)} onStop={stop} />
         ) : (
           <div className="set-prev">{prev ?? '—'}</div>
         ))}
-      <NumberField
-        className="set-input"
-        decimal
-        value={assist && set.weight !== null ? Math.abs(set.weight) : set.weight}
-        onChange={(v) => handlers.patch(entryId, set.id, { weight: assist && v ? -v : v })}
-        placeholder="—"
-        ariaLabel={`Série ${index + 1}, ${assist ? 'aide' : 'charge'} en kg`}
-      />
-      <NumberField
-        ref={repsRef}
-        className="set-input"
-        value={set.reps}
-        onChange={(reps) => handlers.patch(entryId, set.id, { reps })}
-        placeholder="—"
-        ariaLabel={`Série ${index + 1}, ${timed ? 'durée en secondes' : 'répétitions'}`}
-      />
+      {unit ? (
+        <>
+          <DurationField
+            ref={repsRef}
+            className="set-input"
+            value={set.reps}
+            onChange={(reps) => handlers.patch(entryId, set.id, { reps })}
+            placeholder="—"
+            ariaLabel={`Série ${index + 1}, durée en minutes`}
+          />
+          <NumberField
+            ref={distanceRef}
+            className="set-input"
+            decimal={unit === 'km'}
+            digits={unit === 'm' ? 5 : 4}
+            value={set.distance ?? null}
+            onChange={(v) => handlers.patch(entryId, set.id, { distance: v || undefined })}
+            placeholder="—"
+            ariaLabel={`Série ${index + 1}, ${unit === 'floors' ? 'étages' : `distance en ${unit}`}`}
+          />
+        </>
+      ) : (
+        <>
+          <NumberField
+            className="set-input"
+            decimal
+            value={assist && set.weight !== null ? Math.abs(set.weight) : set.weight}
+            onChange={(v) => handlers.patch(entryId, set.id, { weight: assist && v ? -v : v })}
+            placeholder="—"
+            ariaLabel={`Série ${index + 1}, ${assist ? 'aide' : 'charge'} en kg`}
+          />
+          <NumberField
+            ref={repsRef}
+            className="set-input"
+            value={set.reps}
+            onChange={(reps) => handlers.patch(entryId, set.id, { reps })}
+            placeholder="—"
+            ariaLabel={`Série ${index + 1}, ${timed ? 'durée en secondes' : 'répétitions'}`}
+          />
+        </>
+      )}
       {live && (
         <button
           className="set-check"
@@ -165,22 +219,27 @@ const ExerciseCard = memo(function ExerciseCard({
   handlers: Handlers;
 }) {
   const kind = kindOf(exercise);
-  const timed = kind === 'timed';
+  const format = formatOf(exercise);
+  const { timed, unit } = format;
   // Une séance passée garde ses aides même si l'exercice ne se fait plus assisté.
   const assist = kind === 'assisted' || entry.sets.some((s) => (s.weight ?? 0) < 0);
 
   const flags = useMemo(() => (live ? liveFlags(entry, hist) : new Map<ID, PRKind>()), [live, entry, hist]);
-  const target = useMemo(() => (live ? nextTarget(hist, kind) : null), [live, hist, kind]);
+  const target = useMemo(() => (live ? nextTarget(hist, kind, unit ?? undefined) : null), [live, hist, kind, unit]);
   const last = hist?.sessions[hist.sessions.length - 1];
   const bests = hist?.bests;
 
   let meta = 'Première fois : aucune perf enregistrée';
   if (last && bests) {
-    const record = timed
-      ? fmtSeconds(bests.reps)
-      : bests.weight !== 0
-        ? `${fmtLoad(bests.weight)} × ${bests.weightReps}`
-        : `${bests.weightReps} reps`;
+    const record = unit
+      ? bests.distance > 0
+        ? fmtDistance(bests.distance, unit)
+        : fmtEffort(bests.reps)
+      : timed
+        ? fmtSeconds(bests.reps)
+        : bests.weight !== 0
+          ? `${fmtLoad(bests.weight)} × ${bests.weightReps}`
+          : `${bests.weightReps} reps`;
     meta = `Dernière fois ${fmtRelative(last.date)} · Record ${record}`;
   }
 
@@ -218,24 +277,41 @@ const ExerciseCard = memo(function ExerciseCard({
       <div className={cx('set-row set-header', !live && 'is-edit')} aria-hidden="true">
         <span>Série</span>
         {live && <span className="set-prev">{timed ? 'Chrono' : 'Précédent'}</span>}
-        <span>{assist ? 'Aide' : 'kg'}</span>
-        <span>{timed ? 'Sec.' : 'Reps'}</span>
+        {unit ? (
+          <>
+            <span>Min</span>
+            <span>{unit === 'floors' ? 'Étages' : unit}</span>
+          </>
+        ) : (
+          <>
+            <span>{assist ? 'Aide' : 'kg'}</span>
+            <span>{timed ? 'Sec.' : 'Reps'}</span>
+          </>
+        )}
         {live && <span />}
       </div>
       {entry.sets.map((set, i) => {
         const p = last?.sets[i];
         const pr = flags.get(set.id);
+        // Cardio : une fois la série validée, sa vitesse moyenne prend la place du chrono.
+        const prev = unit
+          ? set.distance && set.reps
+            ? fmtSpeed(speedOf(set.distance, set.reps, unit), unit, true)
+            : null
+          : p
+            ? shortSet(p.weight, p.reps, format)
+            : null;
         return (
           <SetRow
             key={set.id}
             entryId={entry.id}
             set={set}
             index={i}
-            prev={p ? shortSet(p.weight, p.reps, timed) : null}
-            pr={pr && prLabel(pr, set.weight ?? 0, timed)}
+            prev={prev}
+            pr={pr && prLabel(pr, set.weight ?? 0, format)}
             live={live}
             assist={assist}
-            timed={timed}
+            format={format}
             handlers={handlers}
           />
         );
@@ -286,10 +362,15 @@ export function WorkoutEditor({
           return true;
         }
 
-        const patch: Partial<WorkoutSet> = { done: true, doneAt: Date.now() };
+        const state = getState();
+        const exercise = state.exercises.find((e) => e.id === entry.exerciseId);
+        const format = formatOf(exercise);
+        const now = Date.now();
+
+        const patch: Partial<WorkoutSet> = { done: true, doneAt: now };
         // Chrono en cours : l'arrêter fixe la durée de la série.
         if (set.timerAt !== undefined) {
-          patch.reps = timerSeconds(set.timerAt);
+          patch.reps = timerResult((now - set.timerAt) / 1000, set.reps, format.unit !== null);
           patch.timerAt = undefined;
         }
         const reps = patch.reps ?? set.reps;
@@ -298,17 +379,20 @@ export function WorkoutEditor({
         const next = patchSet(workout, entryId, setId, patch);
         onChange(next);
         if (live) {
-          const state = getState();
-          const exercise = state.exercises.find((e) => e.id === entry.exerciseId);
           if (state.settings.sound) primeAudio();
           if (state.settings.vibrate) buzz(12);
-          startRest(exercise?.restSeconds ?? state.settings.restSeconds, exercise?.name ?? '');
-          const hist = historyIndex(state.workouts).get(entry.exerciseId);
           const updated = next.exercises.find((e) => e.id === entryId);
+          // Cardio : pas de récup après un bloc unique, seulement entre deux intervalles.
+          const at = entry.sets.findIndex((s) => s.id === setId);
+          const more = entry.sets.slice(at + 1).some((s) => !s.done);
+          if (!format.unit || more) {
+            startRest(exercise?.restSeconds ?? state.settings.restSeconds, exercise?.name ?? '');
+          }
+          const hist = historyIndex(state.workouts).get(entry.exerciseId);
           const pr = updated && liveFlags(updated, hist).get(setId);
           if (pr) {
-            const timed = kindOf(exercise) === 'timed';
-            toast(`${prLabel(pr, set.weight ?? 0, timed)} · ${describeSet(set.weight, reps, timed)}`, 'pr');
+            const done = describeSet(set.weight, reps, format, set.distance);
+            toast(`${prLabel(pr, set.weight ?? 0, format)} · ${done}`, 'pr');
           }
         }
         return true;
@@ -322,6 +406,14 @@ export function WorkoutEditor({
         // La récup en cours s'arrête là : son bip tomberait au milieu de la série.
         stopRest();
         onChange(patchSet(workout, entryId, setId, { timerAt: Date.now() }));
+      },
+      stopTimer: (entryId, setId) => {
+        const { workout, onChange } = latest.current;
+        const set = workout.exercises.find((e) => e.id === entryId)?.sets.find((s) => s.id === setId);
+        if (!set || set.timerAt === undefined) return;
+        if (getState().settings.vibrate) buzz(12);
+        const reps = timerResult((Date.now() - set.timerAt) / 1000, set.reps, true);
+        onChange(patchSet(workout, entryId, setId, { reps, timerAt: undefined }));
       },
       add: (entryId) => {
         const { workout, onChange } = latest.current;
@@ -354,7 +446,7 @@ export function WorkoutEditor({
   const targetIndex = target ? workout.exercises.findIndex((e) => e.id === target.entryId) : -1;
   const targetEntry = targetIndex >= 0 ? workout.exercises[targetIndex] : undefined;
   const targetExercise = targetEntry ? byId.get(targetEntry.exerciseId) : undefined;
-  const targetTimed = kindOf(targetExercise) === 'timed';
+  const targetFormat = formatOf(targetExercise);
   const targetSetIndex = targetEntry && target?.setId ? targetEntry.sets.findIndex((s) => s.id === target.setId) : -1;
   const targetSet = targetSetIndex >= 0 ? targetEntry?.sets[targetSetIndex] : undefined;
   const targetPr =
@@ -448,8 +540,10 @@ export function WorkoutEditor({
           {targetSet && (
             <p className="sheet-note">
               {targetPr && <Icon name="trophy" size={18} className="gold" />}
-              {targetSet.reps ? describeSet(targetSet.weight, targetSet.reps, targetTimed) : 'Série non renseignée'}
-              {targetPr && ` — ${prLabel(targetPr, targetSet.weight ?? 0, targetTimed)}`}
+              {targetSet.reps
+                ? describeSet(targetSet.weight, targetSet.reps, targetFormat, targetSet.distance)
+                : 'Série non renseignée'}
+              {targetPr && ` — ${prLabel(targetPr, targetSet.weight ?? 0, targetFormat)}`}
             </p>
           )}
           <SheetAction

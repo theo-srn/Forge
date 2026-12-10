@@ -9,6 +9,7 @@ import { historyIndex } from './stats';
 import type {
   AppState,
   BodyWeight,
+  CardioUnit,
   Exercise,
   ExerciseKind,
   ID,
@@ -17,7 +18,7 @@ import type {
   Template,
   Workout,
 } from './types';
-import { buildEntry, clearPendingAid, countLoadedSets, finalize, weightsAsAid } from './workout';
+import { buildEntry, countLoadedSets, finalize, retypePending, weightsAsAid } from './workout';
 
 export const DEFAULT_SETTINGS: Settings = {
   restSeconds: 90,
@@ -137,7 +138,7 @@ export function createExercise(rawName: string): Exercise | null {
   if (!name) return null;
   const existing = findExerciseByName(name);
   if (existing) return existing;
-  // « Tractions assistées », « Gainage » : le type de séries est proposé d'après le nom.
+  // « Tractions assistées », « Gainage », « Vélo » : le type de séries est proposé d'après le nom.
   const kind = guessKind(name);
   const exercise: Exercise = { id: uid(), name, createdAt: Date.now(), ...(kind !== 'reps' ? { kind } : {}) };
   commit({ exercises: [...state.exercises, exercise] });
@@ -181,15 +182,22 @@ export function setExerciseMuscles(id: ID, muscles: MuscleId[] | undefined) {
  * enregistrées pour cet exercice (20 kg devient −20 kg) : c'est définitif.
  */
 export function setExerciseKind(id: ID, kind: ExerciseKind) {
+  const from = kindOf(state.exercises.find((e) => e.id === id));
   const patch: Partial<AppState> = { exercises: state.exercises.map((e) => (e.id === id ? { ...e, kind } : e)) };
+  let active = state.active;
   if (kind === 'assisted') {
     const workouts = state.workouts.map((w) => weightsAsAid(w, id));
     if (workouts.some((w, i) => w !== state.workouts[i])) patch.workouts = workouts;
-    if (state.active) patch.active = weightsAsAid(state.active, id);
-  } else if (state.active) {
-    patch.active = clearPendingAid(state.active, id);
+    if (active) active = weightsAsAid(active, id);
   }
+  // Séance en cours : ce qui était pré-rempli pour l'ancien type et n'a plus de sens est retiré.
+  if (active) patch.active = retypePending(active, id, from, kind);
   commit(patch);
+}
+
+/** Unité de distance d'un exercice cardio. Les valeurs déjà saisies ne sont pas converties. */
+export function setExerciseUnit(id: ID, unit: CardioUnit) {
+  commit({ exercises: state.exercises.map((e) => (e.id === id ? { ...e, unit } : e)) });
 }
 
 /** Séries de cet exercice saisies avec une charge positive, séance en cours comprise. */
