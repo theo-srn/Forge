@@ -21,13 +21,14 @@ import {
 import {
   dayMarks,
   describeDay,
-  greenStreaks,
   hasActivity,
   MEALS,
+  mealStreaks,
   monthCells,
   monthSummary,
   runTotals,
   STEPS,
+  stepStreaks,
   total,
 } from '../lib/journal';
 import { navigate } from '../lib/router';
@@ -250,7 +251,8 @@ export function JournalScreen() {
     setView({ year: d.getFullYear(), month: d.getMonth() });
   };
 
-  const streaks = useMemo(() => greenStreaks(days, today), [days, today]);
+  const meals = useMemo(() => mealStreaks(days, today), [days, today]);
+  const steps = useMemo(() => stepStreaks(days, today), [days, today]);
   const cells = useMemo(() => monthCells(view.year, view.month), [view]);
   const summary = useMemo(() => monthSummary(days, view.year, view.month), [days, view]);
   const now = new Date();
@@ -350,8 +352,8 @@ export function JournalScreen() {
           <h2>Calendrier</h2>
         </header>
         <div className="tiles tiles-2">
-          <Tile label="Série verte en cours" value={plural(streaks.current, 'jour')} sub="jours verts d'affilée" />
-          <Tile label="Record" value={plural(streaks.best, 'jour')} sub="plus longue série verte" />
+          <Tile label="Repas propres" value={plural(meals.current, 'jour')} sub={`d'affilée · record ${meals.best}`} />
+          <Tile label="10K pas ou plus" value={plural(steps.current, 'jour')} sub={`d'affilée · record ${steps.best}`} />
         </div>
 
         <div className="card cal">
@@ -364,7 +366,7 @@ export function JournalScreen() {
               <small>
                 {summary.logged === 0
                   ? 'Rien de noté ce mois-là'
-                  : `${plural(summary.green, 'jour vert', 'jours verts')} sur ${plural(summary.logged, 'noté', 'notés')}`}
+                  : `Repas propres : ${summary.meals} j · 10K pas : ${summary.steps} j`}
               </small>
             </div>
             <button className="icon-btn" disabled={latestMonth} onClick={() => shiftMonth(1)} aria-label="Mois suivant">
@@ -394,9 +396,11 @@ export function JournalScreen() {
                 >
                   <span className="cal-num">{Number(iso.slice(8))}</span>
                   <span className="cal-marks" aria-hidden="true">
-                    <i className={`is-${marks.lunch ?? 'none'}`} />
-                    <i className={`is-${marks.dinner ?? 'none'}`} />
-                    <i className={`is-${marks.steps ?? 'none'}`} />
+                    <span className="cal-meals">
+                      <i className={`is-${marks.lunch ?? 'none'}`} />
+                      <i className={`is-${marks.dinner ?? 'none'}`} />
+                    </span>
+                    <i className={`cal-steps is-${marks.steps ?? 'none'}`} />
                   </span>
                   <span className={cx('cal-sport', sport && 'is-on')} aria-hidden="true" />
                 </button>
@@ -416,9 +420,27 @@ export function JournalScreen() {
           </p>
 
           <div className="cal-legend">
-            <p>
-              Trois marques par jour, dans l'ordre : <strong>midi</strong>, <strong>soir</strong>, <strong>pas</strong>.
-            </p>
+            <ul className="cal-key">
+              <li>
+                <span className="cal-marks" aria-hidden="true">
+                  <span className="cal-meals">
+                    <i className="is-good" />
+                    <i className="is-good" />
+                  </span>
+                </span>
+                <span>
+                  <strong>Repas</strong> : midi, puis soir
+                </span>
+              </li>
+              <li>
+                <span className="cal-marks" aria-hidden="true">
+                  <i className="cal-steps is-good" />
+                </span>
+                <span>
+                  <strong>Pas</strong> de la journée
+                </span>
+              </li>
+            </ul>
             <ul>
               <li>
                 <i className="is-good" />
@@ -441,7 +463,7 @@ export function JournalScreen() {
                 Séance ou activité ce jour-là
               </li>
             </ul>
-            <p>Jour vert : midi et soir propres, et 10K pas ou plus.</p>
+            <p>Repas et pas se comptent séparément : un jour bien mangé reste vert côté repas, même sans les pas.</p>
           </div>
         </div>
       </section>

@@ -14,7 +14,7 @@ Application de suivi de séances de musculation, pensée pour le téléphone (PW
 - **Suivi** : calendrier des groupes musculaires avec le repos restant (repère de 48 h), et séances par semaine.
 - **Séances types** : modèles pour démarrer une séance déjà remplie.
 - **Poids du corps** : pesées et courbe d'évolution.
-- **Journal quotidien** : pour chaque jour, le repas du midi et celui du soir (propre, moyen, cheat), le palier de pas atteint (5K, 10K, 15K, 20K+) et les activités en plus (pompes par séries, corde à sauter, course à pied). La date du jour est présélectionnée, et on remonte dans les jours pour compléter un oubli. Un calendrier du mois montre trois marques par jour (midi, soir, pas) en vert, orange ou rouge, et compte les jours verts d'affilée.
+- **Journal quotidien** : pour chaque jour, le repas du midi et celui du soir (propre, moyen, cheat), le palier de pas atteint (5K, 10K, 15K, 20K+) et les activités en plus (pompes par séries, corde à sauter, course à pied). La date du jour est présélectionnée, et on remonte dans les jours pour compléter un oubli. Un calendrier du mois montre pour chaque jour les repas (midi, soir) et les pas en vert, orange ou rouge. Repas et pas se comptent séparément : jours de repas propres d'affilée d'un côté, jours à 10K pas d'affilée de l'autre.
 - **Sauvegarde** : export et import d'un fichier JSON, avec un rappel quand des séances ne sont dans aucune sauvegarde.
 
 ## Données

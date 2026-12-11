@@ -1,5 +1,6 @@
 // Journal quotidien : repas, pas et activités hors séance.
-// Chaque objectif se lit en niveau (vert, orange, rouge) ; un jour où tout est vert est un « jour vert ».
+// Chaque objectif se lit en niveau (vert, orange, rouge). Repas et pas se suivent séparément :
+// un jour bien mangé compte pour les repas, que les pas soient faits ou non.
 import { addDays, isoDate } from './format';
 import type { DayLog, Level, MealRating, RunEntry, StepsLevel } from './types';
 
@@ -99,31 +100,40 @@ export function monthCells(year: number, month: number): (string | null)[] {
   return cells;
 }
 
-// ---------- Jours verts ----------
+// ---------- Séries ----------
 
-/** Jour vert : midi et soir propres, et au moins 10 000 pas. */
-export const isGreenDay = (day: DayLog | undefined): boolean =>
-  !!day && day.lunch === 'clean' && day.dinner === 'clean' && (day.steps ?? 0) >= 10;
+/** Repas propres : midi et soir tous les deux propres. */
+export const cleanMeals = (day: DayLog | undefined): boolean => !!day && day.lunch === 'clean' && day.dinner === 'clean';
+
+/** Objectif de pas atteint : au moins 10 000. */
+export const reachedSteps = (day: DayLog | undefined): boolean => (day?.steps ?? 0) >= 10;
 
 export interface Streaks {
-  /** Jours verts d'affilée jusqu'à aujourd'hui (ou jusqu'à hier, tant que la journée n'est pas verte). */
+  /** Jours réussis d'affilée, jusqu'à aujourd'hui ou jusqu'à hier si la journée n'est pas encore jouée. */
   current: number;
-  /** Plus longue série de jours verts. */
+  /** Plus longue série. */
   best: number;
 }
 
-export function greenStreaks(days: DayLog[], today: string): Streaks {
-  const green = days.filter(isGreenDay).map((d) => d.date).sort();
-  const set = new Set(green);
+/**
+ * Jours d'affilée où `ok` est vrai. La journée en cours ne casse la série que si elle est
+ * déjà perdue (`lostToday`) : sinon elle compte quand elle est réussie, et reste en attente avant.
+ */
+function streaks(days: DayLog[], today: string, ok: (day: DayLog) => boolean, lostToday: (day: DayLog) => boolean): Streaks {
+  const dates = days.filter(ok).map((d) => d.date).sort();
+  const set = new Set(dates);
 
   let best = 0;
   let run = 0;
   let prev: string | null = null;
-  for (const date of green) {
+  for (const date of dates) {
     run = prev !== null && addDays(prev, 1) === date ? run + 1 : 1;
     best = Math.max(best, run);
     prev = date;
   }
+
+  const now = days.find((d) => d.date === today);
+  if (now && !set.has(today) && lostToday(now)) return { current: 0, best };
 
   let cursor = set.has(today) ? today : addDays(today, -1);
   let current = 0;
@@ -134,9 +144,20 @@ export function greenStreaks(days: DayLog[], today: string): Streaks {
   return { current, best };
 }
 
+const notClean = (m: MealRating | undefined): boolean => m !== undefined && m !== 'clean';
+
+/** Jours de repas propres d'affilée. Un repas moyen ou un cheat noté aujourd'hui remet la série à zéro. */
+export const mealStreaks = (days: DayLog[], today: string): Streaks =>
+  streaks(days, today, cleanMeals, (d) => notClean(d.lunch) || notClean(d.dinner));
+
+/** Jours à 10 000 pas ou plus d'affilée. Les pas du jour peuvent encore monter : ils ne cassent rien avant demain. */
+export const stepStreaks = (days: DayLog[], today: string): Streaks => streaks(days, today, reachedSteps, () => false);
+
 export interface MonthSummary {
-  /** Jours verts du mois. */
-  green: number;
+  /** Jours du mois aux deux repas propres. */
+  meals: number;
+  /** Jours du mois à 10 000 pas ou plus. */
+  steps: number;
   /** Jours du mois où quelque chose est noté. */
   logged: number;
 }
@@ -144,5 +165,5 @@ export interface MonthSummary {
 export function monthSummary(days: DayLog[], year: number, month: number): MonthSummary {
   const prefix = `${year}-${String(month + 1).padStart(2, '0')}-`;
   const inMonth = days.filter((d) => d.date.startsWith(prefix));
-  return { green: inMonth.filter(isGreenDay).length, logged: inMonth.length };
+  return { meals: inMonth.filter(cleanMeals).length, steps: inMonth.filter(reachedSteps).length, logged: inMonth.length };
 }

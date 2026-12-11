@@ -38,12 +38,13 @@ import {
   cleanDay,
   dayMarks,
   describeDay,
-  greenStreaks,
   hasActivity,
+  mealStreaks,
   monthCells,
   monthSummary,
   runTotals,
   stepsLevel,
+  stepStreaks,
 } from './journal';
 import { formatOf, guessKind, guessUnit, kindOf } from './kind';
 import { guessMuscles, musclesOf } from './muscles';
@@ -941,23 +942,41 @@ describe('journal', () => {
     );
   });
 
-  it('compte les jours verts d’affilée', () => {
+  it('compte séparément les repas propres et les jours à 10K pas d’affilée', () => {
     const days = [
       green('2026-12-01'),
       green('2026-12-02'),
       green('2026-12-03'),
-      log('2026-12-04', { lunch: 'clean', dinner: 'medium', steps: 10 }),
-      green('2026-12-09'),
+      // Bien mangé sans les pas : la série des repas continue, celle des pas s'arrête.
+      log('2026-12-04', { lunch: 'clean', dinner: 'clean' }),
+      // Les pas sans les repas : l'inverse.
+      log('2026-12-09', { lunch: 'clean', dinner: 'medium', steps: 15 }),
       green('2026-12-10'),
     ];
-    // Aujourd'hui pas encore vert : la série en cours s'arrête à hier.
-    expect(greenStreaks(days, '2026-12-11')).toEqual({ current: 2, best: 3 });
-    expect(greenStreaks([...days, green('2026-12-11')], '2026-12-11')).toEqual({ current: 3, best: 3 });
-    // Un jour sauté, et la série repart de zéro.
-    expect(greenStreaks(days, '2026-12-12')).toEqual({ current: 0, best: 3 });
-    expect(greenStreaks([], '2026-12-11')).toEqual({ current: 0, best: 0 });
-    // Vert : midi et soir propres, et 10K pas au moins.
-    expect(greenStreaks([log('2026-12-11', { lunch: 'clean', dinner: 'clean', steps: 5 })], '2026-12-11').current).toBe(0);
+    // Aujourd'hui rien de noté : les séries en cours s'arrêtent à hier.
+    expect(mealStreaks(days, '2026-12-11')).toEqual({ current: 1, best: 4 });
+    expect(stepStreaks(days, '2026-12-11')).toEqual({ current: 2, best: 3 });
+    expect(mealStreaks([...days, green('2026-12-11')], '2026-12-11')).toEqual({ current: 2, best: 4 });
+    expect(stepStreaks([...days, green('2026-12-11')], '2026-12-11')).toEqual({ current: 3, best: 3 });
+    // Un jour sauté, et les séries repartent de zéro.
+    expect(mealStreaks(days, '2026-12-12')).toEqual({ current: 0, best: 4 });
+    expect(stepStreaks(days, '2026-12-12')).toEqual({ current: 0, best: 3 });
+    expect(mealStreaks([], '2026-12-11')).toEqual({ current: 0, best: 0 });
+  });
+
+  it('ne casse une série le jour même que si la journée est déjà perdue', () => {
+    const days = [green('2026-12-09'), green('2026-12-10')];
+    const today = (more: Partial<DayLog>) => [...days, log('2026-12-11', more)];
+    // Midi propre, soir pas encore noté : en attente.
+    expect(mealStreaks(today({ lunch: 'clean' }), '2026-12-11').current).toBe(2);
+    // Un repas moyen ou un cheat : la série des repas tombe tout de suite.
+    expect(mealStreaks(today({ lunch: 'clean', dinner: 'cheat' }), '2026-12-11').current).toBe(0);
+    expect(mealStreaks(today({ lunch: 'medium' }), '2026-12-11').current).toBe(0);
+    // Les pas du jour peuvent encore monter : 5K à midi ne casse rien.
+    expect(stepStreaks(today({ steps: 5 }), '2026-12-11').current).toBe(2);
+    expect(stepStreaks(today({ steps: 10 }), '2026-12-11').current).toBe(3);
+    // Le lendemain, la journée à 5K a bien cassé la série.
+    expect(stepStreaks(today({ steps: 5 }), '2026-12-12').current).toBe(0);
   });
 
   it('dispose le mois en semaines commençant le lundi', () => {
@@ -970,10 +989,16 @@ describe('journal', () => {
     expect(february).toHaveLength(28);
   });
 
-  it('résume un mois : jours verts et jours notés', () => {
-    const days = [green('2026-11-30'), green('2026-12-01'), log('2026-12-02', { steps: 5 }), green('2026-12-03')];
-    expect(monthSummary(days, 2026, 11)).toEqual({ green: 2, logged: 3 });
-    expect(monthSummary(days, 2026, 9)).toEqual({ green: 0, logged: 0 });
+  it('résume un mois : repas propres, jours à 10K pas et jours notés', () => {
+    const days = [
+      green('2026-11-30'),
+      green('2026-12-01'),
+      log('2026-12-02', { steps: 5 }),
+      log('2026-12-03', { lunch: 'clean', dinner: 'clean' }),
+      log('2026-12-04', { lunch: 'cheat', steps: 20 }),
+    ];
+    expect(monthSummary(days, 2026, 11)).toEqual({ meals: 2, steps: 2, logged: 4 });
+    expect(monthSummary(days, 2026, 9)).toEqual({ meals: 0, steps: 0, logged: 0 });
   });
 
   it('additionne les activités du jour', () => {

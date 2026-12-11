@@ -2636,8 +2636,9 @@ button.card:active,
   color: var(--text-3);
 }
 
-/* Calendrier du mois : sous chaque jour, trois marques (midi, soir, pas) qui se suivent
-   d'un jour à l'autre — une semaine toute verte dessine un ruban continu. */
+/* Calendrier du mois : sous chaque jour, les repas (deux carrés : midi, soir) puis les pas
+   (une barre). Les deux lignes se suivent d'un jour à l'autre : une semaine de repas propres
+   dessine un ruban vert, que les pas soient faits ou non. */
 
 .cal {
   padding: 6px 10px 12px;
@@ -2723,10 +2724,21 @@ button.card:active,
 }
 
 .cal-marks {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cal-meals {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
-  height: 10px;
+  height: 11px;
+}
+
+.cal-marks i.cal-steps {
+  height: 5px;
+  border-radius: 3px;
 }
 
 .cal-marks i,
@@ -2808,6 +2820,17 @@ button.card:active,
   flex: none;
   width: 12px;
   height: 10px;
+}
+
+/* Mode d'emploi d'une case : le dessin des repas et celui des pas, à la taille du calendrier. */
+.cal-key .cal-marks {
+  flex: none;
+  width: 26px;
+}
+
+.cal-key i {
+  width: auto;
+  height: auto;
 }
 
 /* ---------- Séance type ---------- */
