@@ -15,7 +15,7 @@ Application de suivi de séances de musculation, pensée pour le téléphone (PW
 - **Séances types** : modèles pour démarrer une séance déjà remplie.
 - **Poids du corps** : pesées et courbe d'évolution.
 - **Journal quotidien** : pour chaque jour, le repas du midi et celui du soir (propre, moyen, cheat), le palier de pas atteint (5K, 10K, 15K, 20K+) et les activités en plus (pompes par séries, corde à sauter, course à pied). La date du jour est présélectionnée, et on remonte dans les jours pour compléter un oubli. Un calendrier du mois montre pour chaque jour les repas (midi, soir) et les pas en vert, orange ou rouge. Repas et pas se comptent séparément : jours de repas propres d'affilée d'un côté, jours à 10K pas d'affilée de l'autre.
-- **Sauvegarde** : export et import d'un fichier JSON, avec un rappel quand des séances ne sont dans aucune sauvegarde.
+- **Sauvegarde** : export et import d'un fichier JSON, avec un rappel en fin de séance dès qu'une séance n'est dans aucune sauvegarde, ou que la dernière sauvegarde a plus de 7 jours.
 
 ## Données
 
@@ -26,6 +26,15 @@ Conséquences à connaître :
 - Désinstaller l'application ou effacer les données du navigateur supprime tout. Pense à exporter une sauvegarde de temps en temps (Réglages → Exporter). Sur téléphone, l'export ouvre le menu de partage : on peut y choisir Google Drive, ou « Enregistrer dans Fichiers » sur iPhone. L'import relit le fichier depuis le même endroit.
 - Sur iPhone, installe l'application sur l'écran d'accueil : Safari peut effacer les données d'un site resté longtemps sans visite, pas celles d'une application installée.
 - Pour changer de téléphone : exporter sur l'ancien, importer sur le nouveau.
+
+### Si le stockage du téléphone lâche
+
+L'application ne peut pas empêcher le navigateur d'effacer ses données, mais elle ne le cache pas et limite la casse :
+
+- **Copie de secours.** À chaque saisie, l'application garde une copie complète (séance en cours comprise) dans un second emplacement du téléphone. Si elle retrouve ses données vides au démarrage alors que cette copie existe, elle affiche « Données retrouvées » et propose de tout restaurer. Cette copie reste sur le téléphone : elle disparaît elle aussi si on efface toutes les données du site ou si on désinstalle l'application. Seul un fichier exporté protège de ce cas-là.
+- **Données illisibles.** Si la lecture échoue au démarrage, un écran le dit au lieu d'afficher une application vide. On peut réessayer, ou exporter la copie de secours dans un fichier.
+- **Enregistrement en panne.** Si une saisie ne s'enregistre pas, un bandeau rouge reste affiché jusqu'à ce que tout soit réécrit. L'application réessaie d'elle-même à la saisie suivante.
+- **Stockage protégé.** Les Réglages indiquent si le navigateur a accepté de ne pas effacer les données de lui-même.
 
 ### Contenu de la sauvegarde
 

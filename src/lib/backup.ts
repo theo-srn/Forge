@@ -167,9 +167,9 @@ export function parseBackup(text: string): Backup {
 // ---------- Rappel de sauvegarde ----------
 
 const DAY = 86_400_000;
-/** En dessous, il n'y a pas encore grand-chose à perdre. */
-const REMIND_FROM_WORKOUTS = 3;
-const REMIND_AFTER_DAYS = 30;
+/** Dès la première séance : une séance perdue ne se rattrape pas. */
+const REMIND_FROM_WORKOUTS = 1;
+const REMIND_AFTER_DAYS = 7;
 /** Durée pendant laquelle « Plus tard » masque le rappel. */
 export const SNOOZE_MS = 7 * DAY;
 
@@ -181,7 +181,7 @@ export interface BackupReminder {
 }
 
 /**
- * Dit s'il est temps de proposer une sauvegarde : jamais faite, ou vieille de plus de 30 jours
+ * Dit s'il est temps de proposer une sauvegarde : jamais faite, ou vieille d'une semaine
  * alors que de nouvelles séances ont été enregistrées depuis.
  */
 export function backupReminder(

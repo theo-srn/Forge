@@ -34,7 +34,8 @@ export function RestBar({ showIdle }: { showIdle: boolean }) {
     );
   }
 
-  const remainingMs = rest.endsAt - now;
+  // « now » peut dater d'avant le lancement de la récup le temps d'un affichage : jamais plus que la durée prévue.
+  const remainingMs = Math.min(rest.endsAt - now, rest.duration * 1000);
   const over = remainingMs <= 0;
   const seconds = over ? Math.floor(-remainingMs / 1000) : Math.ceil(remainingMs / 1000);
   const progress = over ? 1 : Math.min(1, Math.max(0, 1 - remainingMs / (rest.duration * 1000)));

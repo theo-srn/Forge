@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { backupReminder, parseBackup } from './backup';
-import { CATALOG, groupExercises, groupOf, isBuiltin, missingBuiltins, withBuiltins } from './catalog';
+import { builtinId, CATALOG, groupExercises, groupOf, isBuiltin, missingBuiltins, withBuiltins } from './catalog';
 import {
   addDays,
   cardioFormat,
@@ -50,7 +50,8 @@ import { formatOf, guessKind, guessUnit, kindOf } from './kind';
 import { guessMuscles, musclesOf } from './muscles';
 import { recentExercises, searchExercises } from './search';
 import { epley, historyIndex, liveFlags, prLabel, summarize, workoutFlags } from './stats';
-import type { DayLog, Exercise, ExerciseKind, Feel, Workout, WorkoutSet } from './types';
+import { decodeMirror, encodeMirror, looksEmpty, mirrorWeight } from './mirror';
+import type { AppState, DayLog, Exercise, ExerciseKind, Feel, Workout, WorkoutSet } from './types';
 import {
   addSet,
   buildEntry,
@@ -736,13 +737,18 @@ describe('sauvegarde', () => {
     const now = 100 * DAY;
     const some = (...days: number[]) => days.map((d) => workout(d, 'a', [set(60, 10)]));
     const never = { lastExportAt: null, backupSnoozedUntil: null };
-    expect(backupReminder(never, some(90, 95), now)).toBeNull();
+    expect(backupReminder(never, [], now)).toBeNull();
+    // Dès la première séance : elle n'existe que sur le téléphone.
+    expect(backupReminder(never, some(99), now)).toEqual({ days: null, unsaved: 1 });
     expect(backupReminder(never, some(90, 95, 99), now)).toEqual({ days: null, unsaved: 3 });
     expect(backupReminder({ ...never, backupSnoozedUntil: now + DAY }, some(90, 95, 99), now)).toBeNull();
     expect(backupReminder({ ...never, backupSnoozedUntil: now - DAY }, some(90, 95, 99), now)).not.toBeNull();
 
-    const recent = { lastExportAt: 80 * DAY, backupSnoozedUntil: null };
-    expect(backupReminder(recent, some(70, 85, 95), now)).toBeNull();
+    // Sauvegarde de moins d'une semaine : on laisse tranquille.
+    const recent = { lastExportAt: 95 * DAY, backupSnoozedUntil: null };
+    expect(backupReminder(recent, some(70, 85, 97), now)).toBeNull();
+    const week = { lastExportAt: 92 * DAY, backupSnoozedUntil: null };
+    expect(backupReminder(week, some(70, 85, 97), now)).toEqual({ days: 8, unsaved: 1 });
     const old = { lastExportAt: 60 * DAY, backupSnoozedUntil: null };
     expect(backupReminder(old, some(50, 70, 95), now)).toEqual({ days: 40, unsaved: 2 });
     // Rien de nouveau depuis la dernière sauvegarde : inutile de relancer.
@@ -888,6 +894,72 @@ describe('objectif du jour', () => {
     // Sans distance notée : la plus longue durée, à refaire.
     const free = historyIndex([workout(1, 'x', [cardio(null, 300), cardio(null, 900)])]).get('x');
     expect(nextTarget(free, 'cardio')).toEqual({ kind: 'reps', text: 'refaire 15 min' });
+  });
+});
+
+describe('copie de secours', () => {
+  const base = (): AppState => ({
+    ready: true,
+    persistent: true,
+    loadError: false,
+    saveError: false,
+    protected: null,
+    recovery: null,
+    exercises: [{ id: 'a', name: 'Développé couché', createdAt: 0 }],
+    workouts: [],
+    active: null,
+    bodyweights: [],
+    days: [],
+    templates: [],
+    settings: {
+      restSeconds: 90,
+      sound: true,
+      vibrate: true,
+      keepAwake: true,
+      theme: 'dark',
+      lastExportAt: null,
+      backupSnoozedUntil: null,
+    },
+    rest: null,
+  });
+
+  it('donne à la liste de base des identifiants fixes : la compléter deux fois ne crée pas de doublon', () => {
+    const first = missingBuiltins([], 1);
+    const second = missingBuiltins([], 2);
+    expect(second.map((e) => e.id)).toEqual(first.map((e) => e.id));
+    expect(new Set(first.map((e) => e.id)).size).toBe(first.length);
+    expect(builtinId('Élévations latérales à la poulie')).toBe('base-elevations-laterales-a-la-poulie');
+  });
+
+  it('reconnaît une appli sans rien d’irremplaçable', () => {
+    expect(looksEmpty(base())).toBe(true);
+    expect(looksEmpty({ ...base(), bodyweights: [{ id: '2026-12-01', date: '2026-12-01', weight: 80 }] })).toBe(false);
+    expect(looksEmpty({ ...base(), active: workout(1, 'a', [set(60, 8)]) })).toBe(false);
+  });
+
+  it('relit une copie avec ses séances, son journal et la séance en cours', () => {
+    const active = { ...workout(3, 'a', [{ ...set(60, 8), feel: 'easy' as Feel }, { ...set(60, null), done: false }]), endedAt: null };
+    const state: AppState = {
+      ...base(),
+      workouts: [workout(1, 'a', [set(60, 8)]), workout(2, 'a', [set(62.5, 8)])],
+      bodyweights: [{ id: '2026-12-01', date: '2026-12-01', weight: 80.5 }],
+      days: [{ id: '2026-12-10', date: '2026-12-10', lunch: 'clean', steps: 10 }],
+      active,
+    };
+    const copy = decodeMirror(encodeMirror(state));
+    expect(copy).not.toBeNull();
+    expect(copy!.backup.workouts).toHaveLength(2);
+    expect(copy!.backup.days).toEqual(state.days);
+    expect(copy!.active?.endedAt).toBeNull();
+    expect(copy!.active?.exercises[0].sets.map((x) => [x.reps, x.done, x.feel])).toEqual([
+      [8, true, 'easy'],
+      [null, false, undefined],
+    ]);
+    expect(mirrorWeight(copy!)).toBe(5);
+    // Une appli neuve ne pèse rien : sa copie ne déclenche aucune proposition de restauration.
+    expect(mirrorWeight(decodeMirror(encodeMirror(base()))!)).toBe(0);
+    expect(decodeMirror('pas du JSON')).toBeNull();
+    expect(decodeMirror('{"app":"autre"}')).toBeNull();
   });
 });
 

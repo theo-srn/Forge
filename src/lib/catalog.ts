@@ -1,6 +1,6 @@
 // Liste de base des exercices : toujours présente dans la bibliothèque,
 // elle ne peut être ni renommée ni supprimée. Les exercices créés à la main s'y ajoutent.
-import { norm, uid } from './format';
+import { norm } from './format';
 import { guessKind, kindOf } from './kind';
 import { musclesOf } from './muscles';
 import type { Exercise, MuscleId } from './types';
@@ -192,6 +192,12 @@ export function groupExercises(exercises: Exercise[]): ExerciseGroup[] {
   return out;
 }
 
+/**
+ * Identifiant d'un exercice de la liste de base, tiré de son nom. Deux fenêtres de l'appli qui
+ * complètent la liste en même temps écrivent ainsi les mêmes entrées, sans doublon.
+ */
+export const builtinId = (name: string): string => `base-${norm(name).replace(/[^a-z0-9]+/g, '-')}`;
+
 /** Exercices de la liste de base absents de la bibliothèque, prêts à y être ajoutés. */
 export function missingBuiltins(exercises: Exercise[], now: number = Date.now()): Exercise[] {
   const known = new Set(exercises.map((e) => norm(e.name)));
@@ -201,7 +207,7 @@ export function missingBuiltins(exercises: Exercise[], now: number = Date.now())
       if (known.has(norm(name))) continue;
       // « Tractions assistées », « Gainage », « Vélo » : le type de séries est posé d'après le nom.
       const kind = guessKind(name);
-      out.push({ id: uid(), name, createdAt: now, ...(kind !== 'reps' ? { kind } : {}) });
+      out.push({ id: builtinId(name), name, createdAt: now, ...(kind !== 'reps' ? { kind } : {}) });
     }
   }
   return out;

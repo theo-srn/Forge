@@ -33,6 +33,7 @@ const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
 export function SettingsScreen() {
   const settings = useStore((s) => s.settings);
   const persistent = useStore((s) => s.persistent);
+  const guarded = useStore((s) => s.protected);
   const counts = useStore((s) => s.workouts.length);
   const fileInput = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Backup | null>(null);
@@ -144,6 +145,13 @@ export function SettingsScreen() {
           « Enregistrer dans Fichiers » sur iPhone) pour mettre le fichier à l'abri. L'import le relit au même
           endroit.
         </p>
+        {guarded !== null && (
+          <p className="group-note">
+            {guarded
+              ? 'Stockage protégé : le navigateur ne videra pas ces données pour gagner de la place.'
+              : "Stockage non protégé : le navigateur peut vider ces données s'il manque de place. Installe l'appli sur l'écran d'accueil, et exporte régulièrement."}
+          </p>
+        )}
         <button className="row row-btn" onClick={() => void exportNow()}>
           <Icon name="download" size={22} />
           <span className="row-text">

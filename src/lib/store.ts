@@ -7,6 +7,7 @@ import * as db from './db';
 import { cleanName, norm, uid } from './format';
 import { cleanDay } from './journal';
 import { guessKind, kindOf } from './kind';
+import { clearMirror, loadMirror, looksEmpty, mirrorWeight, saveMirror } from './mirror';
 import { historyIndex } from './stats';
 import type {
   AppState,
@@ -37,6 +38,10 @@ export const DEFAULT_SETTINGS: Settings = {
 let state: AppState = {
   ready: false,
   persistent: true,
+  loadError: false,
+  saveError: false,
+  protected: null,
+  recovery: null,
   exercises: [],
   workouts: [],
   active: null,
@@ -48,11 +53,6 @@ let state: AppState = {
 };
 
 const listeners = new Set<() => void>();
-let onPersistError: (err: unknown) => void = (err) => console.error(err);
-
-export function setPersistErrorHandler(fn: (err: unknown) => void) {
-  onPersistError = fn;
-}
 
 function subscribe(fn: () => void) {
   listeners.add(fn);
@@ -83,22 +83,112 @@ function diffCollection<T extends { id: string }>(
   for (const id of before.keys()) ops.push({ store, key: id, value: undefined });
 }
 
+const notify = () => listeners.forEach((fn) => fn());
+
+/** Change un indicateur d'état sans rien enregistrer. */
+function flag(patch: Partial<Pick<AppState, 'loadError' | 'saveError' | 'protected' | 'recovery'>>) {
+  state = { ...state, ...patch };
+  notify();
+}
+
 function commit(patch: Partial<AppState>) {
   const prev = state;
   state = { ...state, ...patch };
   if (prev.ready && state.persistent) {
-    const ops: db.WriteOp[] = [];
-    diffCollection('exercises', prev.exercises, state.exercises, ops);
-    diffCollection('workouts', prev.workouts, state.workouts, ops);
-    diffCollection('bodyweights', prev.bodyweights, state.bodyweights, ops);
-    diffCollection('days', prev.days, state.days, ops);
-    diffCollection('templates', prev.templates, state.templates, ops);
-    if (prev.settings !== state.settings) ops.push({ store: 'kv', key: 'settings', value: state.settings });
-    if (prev.active !== state.active) ops.push({ store: 'kv', key: 'active', value: state.active ?? undefined });
-    if (prev.rest !== state.rest) ops.push({ store: 'kv', key: 'rest', value: state.rest ?? undefined });
-    if (ops.length) db.write(ops).catch(onPersistError);
+    if (state.saveError) {
+      // La base a déjà du retard : on la réécrit en entier plutôt que d'y ajouter un morceau.
+      void resync();
+    } else {
+      const ops: db.WriteOp[] = [];
+      diffCollection('exercises', prev.exercises, state.exercises, ops);
+      diffCollection('workouts', prev.workouts, state.workouts, ops);
+      diffCollection('bodyweights', prev.bodyweights, state.bodyweights, ops);
+      diffCollection('days', prev.days, state.days, ops);
+      diffCollection('templates', prev.templates, state.templates, ops);
+      if (prev.settings !== state.settings) ops.push({ store: 'kv', key: 'settings', value: state.settings });
+      if (prev.active !== state.active) ops.push({ store: 'kv', key: 'active', value: state.active ?? undefined });
+      if (prev.rest !== state.rest) ops.push({ store: 'kv', key: 'rest', value: state.rest ?? undefined });
+      if (ops.length) db.write(ops).then(afterWrite, onWriteError);
+    }
+    scheduleMirror();
   }
-  listeners.forEach((fn) => fn());
+  notify();
+}
+
+// ---------- Enregistrement : reprise après un échec ----------
+
+/** Nombre de créations de la base connu au dernier enregistrement complet. */
+let creations = 0;
+let syncing = false;
+let syncAgain = false;
+
+/**
+ * Réécrit toute la base d'après ce que l'appli affiche. N'est appelé qu'après une lecture réussie :
+ * l'état en mémoire fait alors foi.
+ */
+async function resync(): Promise<void> {
+  if (!state.ready || !state.persistent) return;
+  if (syncing) {
+    syncAgain = true;
+    return;
+  }
+  syncing = true;
+  try {
+    do {
+      syncAgain = false;
+      const s = state;
+      await db.saveAll({
+        exercises: s.exercises,
+        workouts: s.workouts,
+        bodyweights: s.bodyweights,
+        templates: s.templates,
+        days: s.days,
+        settings: s.settings,
+        active: s.active ?? undefined,
+        rest: s.rest ?? undefined,
+      });
+    } while (syncAgain);
+    creations = db.creations();
+    if (state.saveError) flag({ saveError: false });
+  } catch (err) {
+    console.error(err);
+    if (!state.saveError) flag({ saveError: true });
+  } finally {
+    syncing = false;
+  }
+}
+
+function afterWrite() {
+  // La base a été recréée vide entre-temps (effacée par le navigateur pendant que l'appli tournait) :
+  // l'écriture n'y a mis qu'un morceau, on y remet tout.
+  if (db.creations() !== creations) void resync();
+}
+
+function onWriteError(err: unknown) {
+  console.error(err);
+  void resync();
+}
+
+/** Nouvel essai d'enregistrement, depuis le bandeau d'alerte. */
+export const retrySave = (): Promise<void> => resync();
+
+// ---------- Copie de secours ----------
+
+let mirrorTimer: ReturnType<typeof setTimeout> | undefined;
+
+function scheduleMirror() {
+  clearTimeout(mirrorTimer);
+  mirrorTimer = setTimeout(flushMirror, 1500);
+}
+
+/** Écrit la copie de secours sans attendre : appelé aussi quand l'appli passe en arrière-plan. */
+export function flushMirror() {
+  if (mirrorTimer === undefined) return;
+  clearTimeout(mirrorTimer);
+  mirrorTimer = undefined;
+  // Tant qu'une copie attend d'être restaurée, on ne l'écrase pas avec une base vide.
+  if (!state.ready || !state.persistent || state.recovery) return;
+  saveMirror(state).catch((err) => console.error(err));
 }
 
 const byStart = (a: Workout, b: Workout) => a.startedAt - b.startedAt;
@@ -106,14 +196,22 @@ const byDate = (a: { date: string }, b: { date: string }) => a.date.localeCompar
 
 export async function initStore() {
   let patch: Partial<AppState>;
-  try {
-    const snap = await db.loadAll();
+  const [mirror, snap] = await Promise.all([
+    loadMirror(),
+    db.loadAll().catch((err: unknown) => {
+      console.error(err);
+      return null;
+    }),
+  ]);
+  if (snap) {
     // La liste de base est complétée à chaque démarrage : une mise à jour peut l'avoir allongée.
     const added = missingBuiltins(snap.exercises);
     if (added.length) {
-      db.write(added.map((e) => ({ store: 'exercises', key: e.id, value: e }))).catch((err) => onPersistError(err));
+      db.write(added.map((e) => ({ store: 'exercises', key: e.id, value: e }))).then(afterWrite, onWriteError);
     }
     patch = {
+      persistent: true,
+      loadError: false,
       exercises: [...snap.exercises, ...added],
       workouts: snap.workouts.sort(byStart),
       bodyweights: snap.bodyweights.sort(byDate),
@@ -123,18 +221,59 @@ export async function initStore() {
       active: snap.active ?? null,
       rest: snap.rest ?? null,
     };
-  } catch (err) {
-    console.error(err);
-    patch = { persistent: false, exercises: withBuiltins([]) };
+    creations = db.creations();
+  } else {
+    // Rien n'a pu être lu : l'appli l'affiche, et n'enregistre rien par-dessus des données peut-être intactes.
+    patch = { persistent: false, loadError: true, exercises: withBuiltins([]) };
   }
   state = { ...state, ...patch, ready: true };
-  listeners.forEach((fn) => fn());
+  // Base vide (ou illisible) alors qu'une copie de secours contient des données : on la propose.
+  const lost = mirror !== null && mirrorWeight(mirror) > 0 && looksEmpty(state);
+  state = { ...state, recovery: lost ? mirror : null };
+  notify();
+  if (snap && !lost && !looksEmpty(state)) scheduleMirror();
   // Demande au navigateur de ne pas purger les données en cas de manque de place.
   try {
-    void navigator.storage?.persist?.();
+    void navigator.storage?.persist?.().then((granted) => flag({ protected: granted }));
   } catch {
     /* non disponible */
   }
+}
+
+/** Nouvelle tentative de lecture, depuis l'écran d'erreur. */
+export async function retryLoad() {
+  state = { ...state, ready: false };
+  notify();
+  await initStore();
+}
+
+/** L'utilisateur choisit d'utiliser l'appli sans rien enregistrer (stockage indisponible). */
+export function continueWithoutSaving() {
+  flag({ loadError: false, recovery: null });
+}
+
+/** Remet en place les données de la copie de secours. */
+export function restoreRecovery() {
+  const found = state.recovery;
+  if (!found || !state.persistent) return;
+  state = { ...state, recovery: null };
+  const { backup, active } = found;
+  commit({
+    exercises: withBuiltins(backup.exercises),
+    workouts: [...backup.workouts].sort(byStart),
+    bodyweights: [...backup.bodyweights].sort(byDate),
+    days: [...backup.days].sort(byDate),
+    templates: backup.templates,
+    // Ces données ne figurent dans aucun fichier exporté : le rappel de sauvegarde reste d'actualité.
+    settings: { ...DEFAULT_SETTINGS, ...backup.settings },
+    active,
+    rest: null,
+  });
+}
+
+/** L'utilisateur ne veut pas de la copie : elle sera remplacée à la prochaine saisie. */
+export function dismissRecovery() {
+  flag({ recovery: null });
 }
 
 // ---------- Exercices ----------
@@ -394,6 +533,7 @@ export function restoreBackup(backup: Backup) {
 }
 
 export function eraseEverything() {
+  void clearMirror();
   commit({
     // La liste de base reste en place, remise à neuf.
     exercises: withBuiltins([]),

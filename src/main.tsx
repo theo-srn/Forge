@@ -1,18 +1,16 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
-import { initStore, setPersistErrorHandler } from './lib/store';
-import { toast } from './lib/toast';
+import { flushMirror, initStore } from './lib/store';
 import './styles.css';
 
-let warned = false;
-setPersistErrorHandler((err) => {
-  console.error(err);
-  if (!warned) toast("L'enregistrement sur ce téléphone a échoué", 'error');
-  warned = true;
-});
-
 void initStore();
+
+// La copie de secours est mise à jour dès que l'appli passe en arrière-plan ou se ferme.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushMirror();
+});
+window.addEventListener('pagehide', flushMirror);
 
 // iOS : après la fermeture du clavier, la page peut rester décalée vers le haut.
 document.addEventListener('focusout', () => {

@@ -86,7 +86,9 @@ function Home() {
             <p>
               <strong>Pense à sauvegarder</strong>
               {reminder.days === null
-                ? `Tes ${reminder.unsaved} séances ne sont enregistrées que sur ce téléphone.`
+                ? reminder.unsaved === 1
+                  ? "Ta séance n'est enregistrée que sur ce téléphone."
+                  : `Tes ${reminder.unsaved} séances ne sont enregistrées que sur ce téléphone.`
                 : `Dernière sauvegarde il y a ${reminder.days} jours : ${plural(reminder.unsaved, 'séance')} depuis.`}
             </p>
           </div>

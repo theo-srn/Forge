@@ -153,6 +153,14 @@ export interface AppState {
   ready: boolean;
   /** `false` si le stockage local est indisponible : les données ne survivent pas au rechargement. */
   persistent: boolean;
+  /** La lecture des données a échoué au démarrage : l'appli le dit au lieu de s'afficher vide. */
+  loadError: boolean;
+  /** Des enregistrements ont échoué : la base a du retard sur ce qui est affiché. */
+  saveError: boolean;
+  /** Le navigateur s'engage à ne pas effacer les données pour gagner de la place. `null` : inconnu. */
+  protected: boolean | null;
+  /** Copie de secours retrouvée alors que la base est vide : à proposer en restauration. */
+  recovery: { backup: import('./backup').Backup; active: Workout | null } | null;
   exercises: Exercise[];
   /** Séances terminées, triées de la plus ancienne à la plus récente. */
   workouts: Workout[];
