@@ -25,6 +25,12 @@ export type ExerciseKind = 'reps' | 'assisted' | 'timed' | 'cardio';
 /** Ce que compte une machine de cardio : des kilomètres, des mètres ou des étages. */
 export type CardioUnit = 'km' | 'm' | 'floors';
 
+/** Ressenti d'une série, noté après coup : il oriente l'objectif de la séance suivante. */
+export type Feel = 'easy' | 'medium' | 'hard';
+
+/** Niveau affiché en couleur : vert, orange ou rouge. */
+export type Level = 'good' | 'mid' | 'bad';
+
 export interface Exercise {
   id: ID;
   name: string;
@@ -54,6 +60,8 @@ export interface WorkoutSet {
   doneAt?: number;
   /** Chrono de série en cours (exercice chronométré ou cardio) : heure de départ. */
   timerAt?: number;
+  /** Ressenti noté après la série : facile, moyen ou difficile. */
+  feel?: Feel;
 }
 
 export interface WorkoutExercise {
@@ -78,6 +86,36 @@ export interface BodyWeight {
   /** AAAA-MM-JJ, en heure locale. */
   date: string;
   weight: number;
+}
+
+/** Qualité d'un repas : propre, moyen, ou écart (« cheat meal »). */
+export type MealRating = 'clean' | 'medium' | 'cheat';
+
+/** Palier de pas atteint dans la journée, en milliers : 5K, 10K, 15K, 20K et plus. */
+export type StepsLevel = 5 | 10 | 15 | 20;
+
+/** Une sortie de course à pied. */
+export interface RunEntry {
+  seconds: number;
+  /** Distance en kilomètres, si elle a été notée. */
+  km?: number;
+}
+
+/** Journal d'une journée : repas, pas et activités faites en dehors des séances. */
+export interface DayLog {
+  /** Identique à `date` : un seul journal par jour. */
+  id: ID;
+  /** AAAA-MM-JJ, en heure locale. */
+  date: string;
+  lunch?: MealRating;
+  dinner?: MealRating;
+  /** Absent : aucun palier coché (moins de 5 000 pas). */
+  steps?: StepsLevel;
+  /** Pompes : répétitions de chaque série. */
+  pushups?: number[];
+  /** Corde à sauter : durée de chaque passage, en secondes. */
+  rope?: number[];
+  runs?: RunEntry[];
 }
 
 export interface Template {
@@ -106,6 +144,9 @@ export interface RestTimer {
   duration: number;
   /** Nom de l'exercice concerné, ou chaîne vide. */
   label: string;
+  /** Série qui vient d'être validée : la barre de récup propose d'en noter le ressenti. */
+  entryId?: ID;
+  setId?: ID;
 }
 
 export interface AppState {
@@ -119,6 +160,8 @@ export interface AppState {
   active: Workout | null;
   /** Pesées triées par date croissante. */
   bodyweights: BodyWeight[];
+  /** Journaux quotidiens triés par date croissante. */
+  days: DayLog[];
   templates: Template[];
   settings: Settings;
   rest: RestTimer | null;

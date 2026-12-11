@@ -1,8 +1,9 @@
 // Panneau plein écran pour choisir ou créer un exercice : on tape un nom, on valide.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { groupExercises } from '../lib/catalog';
 import { cleanName, fmtRelative } from '../lib/format';
 import type { SheetHandle } from '../lib/router';
-import { searchExercises } from '../lib/search';
+import { recentExercises, searchExercises } from '../lib/search';
 import { historyIndex } from '../lib/stats';
 import { createExercise, useStore } from '../lib/store';
 import type { Exercise, ID } from '../lib/types';
@@ -40,17 +41,33 @@ function PickerBody({
     input.current?.focus();
   }, []);
 
-  const { matches, exact, suggestions } = useMemo(
-    () => searchExercises(exercises, query, lastUsed),
-    [exercises, query, lastUsed],
-  );
+  const { matches, exact } = useMemo(() => searchExercises(exercises, query, lastUsed), [exercises, query, lastUsed]);
+  // Sans recherche : les derniers exercices réalisés, puis toute la bibliothèque rangée par groupe.
+  const recents = useMemo(() => recentExercises(exercises, lastUsed), [exercises, lastUsed]);
+  const groups = useMemo(() => groupExercises(exercises), [exercises]);
   const name = cleanName(query);
-  const canCreate = name.length > 0 && !exact;
+  const searching = name.length > 0;
+  const canCreate = searching && !exact;
 
   const pick = (exercise: Exercise | null) => {
     if (!exercise) return;
     close();
     onPick(exercise);
+  };
+
+  const row = (e: Exercise, key: string) => {
+    const used = lastUsed.get(e.id);
+    return (
+      <button key={key} className="picker-row" onClick={() => pick(e)}>
+        <span className="picker-text">
+          <strong>{e.name}</strong>
+          <small>
+            {exclude.has(e.id) ? 'Déjà dans la séance' : used ? `Dernière fois ${fmtRelative(used)}` : 'Jamais réalisé'}
+          </small>
+        </span>
+        <Icon name="plus" size={20} className="muted" />
+      </button>
+    );
   };
 
   return (
@@ -99,44 +116,28 @@ function PickerBody({
           </button>
         )}
 
-        {matches.map((e) => {
-          const used = lastUsed.get(e.id);
-          return (
-            <button key={e.id} className="picker-row" onClick={() => pick(e)}>
-              <span className="picker-text">
-                <strong>{e.name}</strong>
-                <small>
-                  {exclude.has(e.id)
-                    ? 'Déjà dans la séance'
-                    : used
-                      ? `Dernière fois ${fmtRelative(used)}`
-                      : 'Jamais réalisé'}
-                </small>
-              </span>
-              <Icon name="plus" size={20} className="muted" />
-            </button>
-          );
-        })}
-
-        {suggestions.length > 0 && (
+        {searching ? (
           <>
-            <h3 className="picker-section">Suggestions</h3>
-            {suggestions.map((s) => (
-              <button key={s} className="picker-row" onClick={() => pick(createExercise(s))}>
-                <span className="picker-text">
-                  <strong>{s}</strong>
-                </span>
-                <Icon name="plus" size={20} className="muted" />
-              </button>
+            {matches.map((e) => row(e, e.id))}
+            {matches.length === 0 && (
+              <p className="picker-hint">Aucun exercice de ce nom : crée-le, il rejoindra ta bibliothèque.</p>
+            )}
+          </>
+        ) : (
+          <>
+            {recents.length > 0 && (
+              <>
+                <h3 className="picker-section">Derniers réalisés</h3>
+                {recents.map((e) => row(e, `recent-${e.id}`))}
+              </>
+            )}
+            {groups.map((g) => (
+              <Fragment key={g.label}>
+                <h3 className="picker-section">{g.label}</h3>
+                {g.items.map((e) => row(e, e.id))}
+              </Fragment>
             ))}
           </>
-        )}
-
-        {!query && exercises.length === 0 && (
-          <p className="picker-hint">
-            Tape le nom de ton exercice (par exemple « Développé couché ») puis valide. Il sera ajouté à ta
-            bibliothèque et proposé ici la prochaine fois.
-          </p>
         )}
       </div>
     </>

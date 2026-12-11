@@ -1,5 +1,5 @@
 import { REPS_FORMAT, type SetFormat } from './format';
-import type { ID, Workout, WorkoutExercise } from './types';
+import type { Feel, ID, Workout, WorkoutExercise } from './types';
 
 /** Type de record battu par une série. */
 export type PRKind = 'weight' | 'e1rm' | 'reps' | 'distance';
@@ -30,6 +30,8 @@ export interface SetStat {
   distance: number;
   e1rm: number;
   pr: PRKind | null;
+  /** Ressenti noté sur la série, `null` s'il ne l'a pas été. */
+  feel: Feel | null;
 }
 
 /** Ce qui a été fait sur un exercice au cours d'une séance. */
@@ -185,7 +187,7 @@ export function historyIndex(workouts: Workout[]): Map<ID, ExerciseHistory> {
         const pr = judge(weight, s.reps, distance, b, cur.hasPast);
 
         const { session } = cur;
-        session.sets.push({ setId: s.id, weight, reps: s.reps, distance, e1rm: est, pr });
+        session.sets.push({ setId: s.id, weight, reps: s.reps, distance, e1rm: est, pr, feel: s.feel ?? null });
         session.topWeight = Math.max(session.topWeight, weight);
         session.bestE1rm = Math.max(session.bestE1rm, est);
         session.volume += Math.max(0, weight) * s.reps;

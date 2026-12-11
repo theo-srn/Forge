@@ -71,7 +71,9 @@ export function SettingsScreen() {
         <div className="row">
           <span className="row-text">
             <strong>Temps de récup par défaut</strong>
-            <small>Lancé quand tu coches une série. Réglable par exercice.</small>
+            <small>
+              Lancé quand tu coches une série. Il vaut pour tous les exercices, sauf ceux réglés sur « Personnalisé ».
+            </small>
           </span>
           <Stepper
             display={fmtClock(settings.restSeconds)}
@@ -225,7 +227,7 @@ export function SettingsScreen() {
         }}
       >
         {pending &&
-          `Sauvegarde du ${fmtDate(pending.exportedAt)} : ${plural(pending.workouts.length, 'séance')}, ${plural(pending.exercises.length, 'exercice')}, ${plural(pending.bodyweights.length, 'pesée')}. Les données actuelles de ce téléphone seront remplacées.`}
+          `Sauvegarde du ${fmtDate(pending.exportedAt)} : ${plural(pending.workouts.length, 'séance')}, ${plural(pending.exercises.length, 'exercice')}, ${plural(pending.bodyweights.length, 'pesée')}, ${plural(pending.days.length, 'jour', 'jours')} de journal. Les données actuelles de ce téléphone seront remplacées.`}
       </ConfirmSheet>
 
       <ConfirmSheet
@@ -238,8 +240,9 @@ export function SettingsScreen() {
           toast('Données effacées');
         }}
       >
-        Séances, exercices, séances types et pesées seront supprimés de ce téléphone. Cette action est définitive :
-        exporte une sauvegarde avant si tu veux pouvoir revenir en arrière.
+        Séances, séances types, pesées, journal et exercices que tu as créés seront supprimés de ce téléphone ; il ne
+        restera que la liste de base des exercices. Cette action est définitive : exporte une sauvegarde avant si tu
+        veux pouvoir revenir en arrière.
       </ConfirmSheet>
     </Screen>
   );

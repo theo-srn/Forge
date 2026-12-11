@@ -4,13 +4,14 @@ import { navigate } from '../lib/router';
 import { useStore } from '../lib/store';
 import { Icon, type IconName } from './Icon';
 
-export type TabKey = 'seance' | 'historique' | 'exercices' | 'poids';
+export type TabKey = 'seance' | 'historique' | 'exercices' | 'poids' | 'journal';
 
 const TABS: { key: TabKey; label: string; icon: IconName; path: string }[] = [
   { key: 'seance', label: 'Séance', icon: 'dumbbell', path: '/' },
   { key: 'historique', label: 'Historique', icon: 'history', path: '/historique' },
   { key: 'exercices', label: 'Exercices', icon: 'list', path: '/exercices' },
   { key: 'poids', label: 'Poids', icon: 'scale', path: '/poids' },
+  { key: 'journal', label: 'Journal', icon: 'calendar', path: '/journal' },
 ];
 
 /** Pendant une séance, l'onglet « Séance » affiche le chrono en direct. */

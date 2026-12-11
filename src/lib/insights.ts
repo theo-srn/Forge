@@ -11,10 +11,11 @@ import {
   REPS_FORMAT,
   type SetFormat,
 } from './format';
+import { feelRank } from './feel';
 import { kindOf } from './kind';
 import { MUSCLES, muscleLabel, musclesOf } from './muscles';
 import type { ExerciseHistory, ExerciseSession } from './stats';
-import type { CardioUnit, Exercise, ExerciseKind, ID, MuscleId, Workout } from './types';
+import type { CardioUnit, Exercise, ExerciseKind, Feel, ID, MuscleId, Workout } from './types';
 
 const DAY = 86_400_000;
 
@@ -24,6 +25,8 @@ export interface Target {
   /** `weight` : monter la charge. `reps` : gagner une répétition. */
   kind: 'weight' | 'reps';
   text: string;
+  /** Ce qui a orienté l'objectif : le ressenti noté la dernière fois. */
+  why?: string;
 }
 
 /** Tant qu'aucune hausse de charge n'a été observée, on vise ce nombre de reps avant de monter. */
@@ -35,6 +38,22 @@ const TIMED_STEP = 5;
 
 /** Répétitions des séries « de travail » : celles à la charge la plus lourde de la séance. */
 const workReps = (s: ExerciseSession): number[] => s.sets.filter((x) => x.weight === s.topWeight).map((x) => x.reps);
+
+/**
+ * Ressenti retenu pour une séance : le plus dur de ceux notés sur les séries de travail.
+ * `null` si aucune n'a été notée.
+ */
+function sessionFeel(s: ExerciseSession): Feel | null {
+  let worst: Feel | null = null;
+  for (const x of s.sets) {
+    if (x.weight !== s.topWeight || !x.feel) continue;
+    if (!worst || feelRank(x.feel) > feelRank(worst)) worst = x.feel;
+  }
+  return worst;
+}
+
+const WHY_EASY = 'facile la dernière fois';
+const WHY_HARD = 'difficile la dernière fois';
 
 /** Palier habituel entre deux charges (ou entre deux aides), d'après celles déjà utilisées. */
 function weightStep(sessions: ExerciseSession[], aid: boolean): number | null {
@@ -48,6 +67,9 @@ function weightStep(sessions: ExerciseSession[], aid: boolean): number | null {
  * Objectif proposé pour la séance du jour, selon la progression classique :
  * gagner des répétitions à charge égale, puis monter la charge.
  * Le seuil de reps est celui auquel la charge a été montée la dernière fois.
+ *
+ * Le ressenti noté la dernière fois passe avant : des séries faciles, et on monte la charge
+ * sans attendre le seuil ; des séries difficiles, et on reste à la même charge.
  *
  * Avec une aide (charge négative), « monter la charge » revient à réduire l'aide.
  * Pour un exercice chronométré, on vise 5 secondes de plus que la meilleure série.
@@ -71,11 +93,19 @@ export function nextTarget(
     return { kind: 'reps', text: `battre ${fmtDistance(ref.distance, unit)} en ${time}` };
   }
 
+  const feel = sessionFeel(last);
+  const hard = feel === 'hard';
+  const easy = feel === 'easy';
+
   if (kind === 'timed') {
-    const goal = fmtSeconds(Math.max(...workReps(last)) + TIMED_STEP);
-    return { kind: 'reps', text: weight > 0 ? `tenir ${goal} à ${fmtKg(weight)}` : `tenir ${goal}` };
+    const goal = fmtSeconds(Math.max(...workReps(last)) + (hard ? 0 : TIMED_STEP));
+    const text = `${hard ? 'refaire' : 'tenir'} ${goal}${weight > 0 ? ` à ${fmtKg(weight)}` : ''}`;
+    return { kind: 'reps', text, ...(hard ? { why: WHY_HARD } : {}) };
   }
-  if (weight === 0) return { kind: 'reps', text: 'une rep de plus' };
+  if (weight === 0) {
+    if (hard) return { kind: 'reps', text: 'autant de reps que la dernière fois', why: WHY_HARD };
+    return { kind: 'reps', text: 'une rep de plus' };
+  }
 
   let ceiling = DEFAULT_CEILING;
   for (let i = sessions.length - 2; i >= 0; i--) {
@@ -86,17 +116,21 @@ export function nextTarget(
   }
   const atCeiling = Math.min(...workReps(last)) >= ceiling;
 
+  const why = easy ? { why: WHY_EASY } : {};
+
   if (weight < 0) {
-    if (!atCeiling) return { kind: 'reps', text: `une rep de plus avec ${fmtKg(-weight)} d’aide` };
+    if (hard) return { kind: 'reps', text: `rester à ${fmtKg(-weight)} d’aide`, why: WHY_HARD };
+    if (!atCeiling && !easy) return { kind: 'reps', text: `une rep de plus avec ${fmtKg(-weight)} d’aide` };
     const step = weightStep(sessions, true);
-    if (!step) return { kind: 'weight', text: 'réduire l’aide' };
+    if (!step) return { kind: 'weight', text: 'réduire l’aide', ...why };
     const next = Math.round((weight + step) * 100) / 100;
-    return { kind: 'weight', text: next >= 0 ? 'essayer sans aide' : `réduire l’aide à ${fmtKg(-next)}` };
+    return { kind: 'weight', text: next >= 0 ? 'essayer sans aide' : `réduire l’aide à ${fmtKg(-next)}`, ...why };
   }
 
-  if (atCeiling) {
+  if (hard) return { kind: 'reps', text: `rester à ${fmtKg(weight)}`, why: WHY_HARD };
+  if (atCeiling || easy) {
     const step = weightStep(sessions, false);
-    return { kind: 'weight', text: step ? `passer à ${fmtKg(weight + step)}` : 'monter la charge' };
+    return { kind: 'weight', text: step ? `passer à ${fmtKg(weight + step)}` : 'monter la charge', ...why };
   }
   return { kind: 'reps', text: `une rep de plus à ${fmtKg(weight)}` };
 }

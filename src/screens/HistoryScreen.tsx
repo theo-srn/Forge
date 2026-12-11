@@ -5,6 +5,7 @@ import { Icon } from '../components/Icon';
 import { ConfirmSheet, Empty, IconButton, Kg, Screen, Sheet, SheetAction, Tile, TopBar } from '../components/ui';
 import { WorkoutEditor } from '../components/WorkoutEditor';
 import { WorkoutRow } from '../components/WorkoutRow';
+import { feelLabel, feelLevel } from '../lib/feel';
 import {
   describeSet,
   fmtDateLong,
@@ -168,6 +169,12 @@ function ViewWorkout({ workout, onEdit }: { workout: Workout; onEdit: () => void
                     {describeSet(s.weight, s.reps, format, s.distance)}
                     {speed && <small>{speed}</small>}
                   </span>
+                  {s.feel && (
+                    <span className={`feel-tag is-${feelLevel(s.feel)}`}>
+                      <span className="level-dot" />
+                      {feelLabel(s.feel)}
+                    </span>
+                  )}
                   {pr && (
                     <span className="pr-chip">
                       <Icon name="trophy" size={14} />

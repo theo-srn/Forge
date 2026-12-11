@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { backupReminder, parseBackup } from './backup';
+import { CATALOG, groupExercises, groupOf, isBuiltin, missingBuiltins, withBuiltins } from './catalog';
 import {
+  addDays,
   cardioFormat,
   describeSet,
   fmtClock,
@@ -32,19 +34,32 @@ import {
   weeklyCounts,
   weekStart,
 } from './insights';
+import {
+  cleanDay,
+  dayMarks,
+  describeDay,
+  greenStreaks,
+  hasActivity,
+  monthCells,
+  monthSummary,
+  runTotals,
+  stepsLevel,
+} from './journal';
 import { formatOf, guessKind, guessUnit, kindOf } from './kind';
 import { guessMuscles, musclesOf } from './muscles';
-import { searchExercises, SUGGESTIONS } from './search';
+import { recentExercises, searchExercises } from './search';
 import { epley, historyIndex, liveFlags, prLabel, summarize, workoutFlags } from './stats';
-import type { Exercise, ExerciseKind, Workout, WorkoutSet } from './types';
+import type { DayLog, Exercise, ExerciseKind, Feel, Workout, WorkoutSet } from './types';
 import {
   addSet,
   buildEntry,
   countLoadedSets,
   finalize,
   GOAL_GRACE,
+  insertSet,
   patchSet,
   pendingSets,
+  removeSet,
   resolveEnd,
   retypePending,
   timerResult,
@@ -59,6 +74,9 @@ const set = (weight: number | null, reps: number | null, done = true, doneAt?: n
   done,
   ...(doneAt ? { doneAt } : {}),
 });
+
+/** Série validée dont le ressenti a été noté. */
+const felt = (weight: number | null, reps: number, feel: Feel): WorkoutSet => ({ ...set(weight, reps), feel });
 
 /** Série cardio : une durée en secondes et, si elle est notée, une distance. */
 const cardio = (distance: number | null, seconds: number, done = true): WorkoutSet => ({
@@ -467,6 +485,28 @@ describe('séance', () => {
     expect(retypePending(w, 'autre', 'reps', 'cardio')).toBe(w);
   });
 
+  it('supprime une série, et la remet à sa place si on annule', () => {
+    const w = workout(1, 'a', [set(60, 10), set(60, 9), set(60, 8)]);
+    const [, second] = w.exercises[0].sets;
+    const without = removeSet(w, 'e1', second.id);
+    expect(without.exercises[0].sets.map((s) => s.reps)).toEqual([10, 8]);
+    const back = insertSet(without, 'e1', second, 1);
+    expect(back.exercises[0].sets.map((s) => s.reps)).toEqual([10, 9, 8]);
+    expect(back.exercises[0].sets[1]).toBe(second);
+    // Remise deux fois, ou dans une séance plus courte : ni doublon ni trou.
+    expect(insertSet(back, 'e1', second, 1)).toEqual(back);
+    expect(insertSet(removeSet(without, 'e1', without.exercises[0].sets[1].id), 'e1', second, 5).exercises[0].sets).toHaveLength(2);
+  });
+
+  it('garde le ressenti d’une série à l’enregistrement, sans le reprendre la fois suivante', () => {
+    const w = workout(1, 'a', [felt(60, 10, 'hard'), set(60, 8)]);
+    const saved = finalize(w, false, 0);
+    expect(saved?.exercises[0].sets.map((s) => s.feel)).toEqual(['hard', undefined]);
+    const hist = historyIndex([w]).get('a');
+    expect(hist?.sessions[0].sets.map((s) => s.feel)).toEqual(['hard', null]);
+    expect(buildEntry('a', hist).sets.every((s) => !('feel' in s))).toBe(true);
+  });
+
   it('retient la durée visée quand le chrono d’un cardio est arrêté juste après', () => {
     expect(timerResult(604, 600, true)).toBe(600);
     expect(timerResult(600 + GOAL_GRACE + 1, 600, true)).toBe(600 + GOAL_GRACE + 1);
@@ -506,10 +546,66 @@ describe('recherche', () => {
     expect(res.matches.map((e) => e.id)).toEqual(['3', '2', '1']);
   });
 
-  it('ne suggère pas un exercice déjà dans la bibliothèque', () => {
-    const res = searchExercises(library, 'squat', new Map());
-    expect(res.suggestions).not.toContain('Squat');
-    expect(res.suggestions).toContain('Squat avant');
+  it('donne les derniers exercices réalisés, du plus récent au plus ancien', () => {
+    const used = new Map([['2', 500], ['3', 900]]);
+    expect(recentExercises(library, used).map((e) => e.id)).toEqual(['3', '2']);
+    expect(recentExercises(library, used, 1).map((e) => e.id)).toEqual(['3']);
+    expect(recentExercises(library, new Map())).toEqual([]);
+  });
+});
+
+describe('liste de base', () => {
+  const ex = (id: string, name: string, more: Partial<Exercise> = {}): Exercise => ({ id, name, createdAt: 0, ...more });
+  const names = CATALOG.flatMap((g) => g.names);
+
+  it('ne contient aucun doublon, accents et casse mis à part', () => {
+    expect(new Set(names.map(norm)).size).toBe(names.length);
+  });
+
+  it('reconnaît un exercice de base à son nom', () => {
+    expect(isBuiltin('Développé couché')).toBe(true);
+    expect(isBuiltin('  developpe   COUCHE ')).toBe(true);
+    expect(isBuiltin('Machine à escalier')).toBe(true);
+    expect(isBuiltin('Machine convergente')).toBe(false);
+  });
+
+  it('ajoute à la bibliothèque les exercices de base qui manquent, avec leur type', () => {
+    const library = [ex('a', 'squat'), ex('b', 'Machine convergente')];
+    const added = missingBuiltins(library, 42);
+    expect(added).toHaveLength(names.length - 1);
+    expect(added.some((e) => norm(e.name) === 'squat')).toBe(false);
+    expect(new Set(added.map((e) => e.id)).size).toBe(added.length);
+    expect(added.every((e) => e.createdAt === 42)).toBe(true);
+    const kind = (name: string) => added.find((e) => e.name === name)?.kind;
+    expect(kind('Tractions assistées')).toBe('assisted');
+    expect(kind('Gainage')).toBe('timed');
+    expect(kind('Rameur')).toBe('cardio');
+    expect(kind('Leg curl')).toBeUndefined();
+  });
+
+  it('ne touche pas une bibliothèque déjà complète', () => {
+    const full = withBuiltins([ex('b', 'Machine convergente')]);
+    expect(full).toHaveLength(names.length + 1);
+    expect(full[0].id).toBe('b');
+    expect(withBuiltins(full)).toBe(full);
+  });
+
+  it('range chaque exercice dans un groupe', () => {
+    expect(groupOf(ex('a', 'Soulevé de terre'))).toBe('Dos');
+    expect(groupOf(ex('a', 'Vélo'))).toBe('Cardio');
+    // Exercices créés à la main : le premier muscle, le cardio, sinon « Autres ».
+    expect(groupOf(ex('a', 'Développé machine convergente'))).toBe('Pectoraux');
+    expect(groupOf(ex('a', 'Presse horizontale'))).toBe('Jambes');
+    expect(groupOf(ex('a', 'Machine convergente', { muscles: ['dos'] }))).toBe('Dos');
+    expect(groupOf(ex('a', 'Air bike'))).toBe('Cardio');
+    expect(groupOf(ex('a', 'Machine convergente'))).toBe('Autres');
+  });
+
+  it('présente la bibliothèque par groupe, dans l’ordre de la liste, puis par nom', () => {
+    const groups = groupExercises([ex('1', 'Vélo'), ex('2', 'Squat'), ex('3', 'Machin'), ex('4', 'Leg curl'), ex('5', 'Dips')]);
+    expect(groups.map((g) => g.label)).toEqual(['Pectoraux', 'Jambes', 'Cardio', 'Autres']);
+    expect(groups[1].items.map((e) => e.name)).toEqual(['Leg curl', 'Squat']);
+    expect(groupExercises(withBuiltins([])).map((g) => g.label)).toEqual(CATALOG.map((g) => g.label));
   });
 });
 
@@ -592,6 +688,49 @@ describe('sauvegarde', () => {
     expect('distance' in sets[1]).toBe(false);
   });
 
+  it('conserve le ressenti des séries et le journal quotidien', () => {
+    const day = {
+      date: '2026-12-10',
+      lunch: 'clean',
+      dinner: 'pizza',
+      steps: 10,
+      pushups: [25, 25.4, -3, 'x'],
+      rope: [300],
+      runs: [{ seconds: 1920, km: 5.2 }, { seconds: 600 }, { km: 3 }],
+    };
+    const backup = parseBackup(
+      JSON.stringify({
+        app: 'forge',
+        version: 1,
+        workouts: [workout(1, 'a', [felt(60, 8, 'easy'), { ...set(60, 8), feel: 'bof' as Feel }])],
+        days: [day, { date: '2026-12-11', steps: 7 }, { date: 'demain', lunch: 'clean' }],
+      }),
+    );
+    const sets = backup.workouts[0].exercises[0].sets;
+    expect(sets[0].feel).toBe('easy');
+    expect('feel' in sets[1]).toBe(false);
+    // Les valeurs inconnues sont écartées, comme les jours vides ou sans date valable.
+    expect(backup.days).toEqual([
+      {
+        id: '2026-12-10',
+        date: '2026-12-10',
+        lunch: 'clean',
+        steps: 10,
+        pushups: [25, 25],
+        rope: [300],
+        runs: [{ seconds: 1920, km: 5.2 }, { seconds: 600 }],
+      },
+    ]);
+
+    // Un seul journal par jour : le dernier lu l'emporte.
+    const twice = parseBackup(
+      JSON.stringify({ app: 'forge', version: 1, days: [day, { date: '2026-12-10', dinner: 'cheat' }] }),
+    );
+    expect(twice.days).toEqual([{ id: '2026-12-10', date: '2026-12-10', dinner: 'cheat' }]);
+    // Une sauvegarde d'avant le journal reste lisible.
+    expect(parseBackup(JSON.stringify({ app: 'forge', version: 1 })).days).toEqual([]);
+  });
+
   it('rappelle de sauvegarder quand des séances ne sont dans aucune sauvegarde', () => {
     const now = 100 * DAY;
     const some = (...days: number[]) => days.map((d) => workout(d, 'a', [set(60, 10)]));
@@ -611,10 +750,12 @@ describe('sauvegarde', () => {
 });
 
 describe('groupes musculaires', () => {
-  it('reconnaît tous les exercices proposés, par leurs muscles ou comme cardio', () => {
-    const cardioNames = SUGGESTIONS.filter((name) => guessKind(name) === 'cardio');
-    expect(cardioNames).toHaveLength(8);
-    expect(SUGGESTIONS.filter((name) => guessMuscles(name).length === 0 && !cardioNames.includes(name))).toEqual([]);
+  it('reconnaît tous les exercices de la liste de base, par leurs muscles ou comme cardio', () => {
+    const names = CATALOG.flatMap((g) => g.names);
+    const cardioNames = names.filter((name) => guessKind(name) === 'cardio');
+    // Le cardio, tout le cardio, rien que le cardio.
+    expect(cardioNames).toEqual(CATALOG.find((g) => g.label === 'Cardio')?.names);
+    expect(names.filter((name) => guessMuscles(name).length === 0 && !cardioNames.includes(name))).toEqual([]);
   });
 
   it('déduit les groupes du nom, sans accents ni casse', () => {
@@ -705,6 +846,39 @@ describe('objectif du jour', () => {
     expect(nextTarget(long, 'timed')).toEqual({ kind: 'reps', text: 'tenir 1:03 à 10 kg' });
   });
 
+  it('monte la charge sans attendre le seuil quand les séries étaient faciles', () => {
+    const easy = [workout(1, 'x', [set(57.5, 8)]), workout(2, 'x', [felt(60, 8, 'easy'), felt(60, 8, 'easy')])];
+    expect(target(easy)).toEqual({ kind: 'weight', text: 'passer à 62,5 kg', why: 'facile la dernière fois' });
+    // Palier inconnu : pas de chiffre.
+    expect(target([workout(1, 'x', [felt(60, 8, 'easy')])])).toEqual({
+      kind: 'weight',
+      text: 'monter la charge',
+      why: 'facile la dernière fois',
+    });
+  });
+
+  it('reste à la même charge quand une série de travail était difficile', () => {
+    // Même au seuil de reps : la série la plus dure décide.
+    const hard = [workout(1, 'x', [felt(60, 12, 'easy'), felt(60, 12, 'hard')])];
+    expect(target(hard)).toEqual({ kind: 'reps', text: 'rester à 60 kg', why: 'difficile la dernière fois' });
+    // Un ressenti moyen, ou noté sur une série plus légère, ne change rien.
+    expect(target([workout(1, 'x', [felt(40, 12, 'hard'), felt(60, 9, 'medium')])])?.text).toBe('une rep de plus à 60 kg');
+  });
+
+  it('tient compte du ressenti avec une aide, au poids du corps et en durée', () => {
+    const aid = [workout(1, 'x', [set(-25, 8)]), workout(2, 'x', [felt(-20, 8, 'easy')])];
+    expect(target(aid)).toEqual({ kind: 'weight', text: 'réduire l’aide à 15 kg', why: 'facile la dernière fois' });
+    expect(target([workout(1, 'x', [felt(-20, 12, 'hard')])])).toEqual({
+      kind: 'reps',
+      text: 'rester à 20 kg d’aide',
+      why: 'difficile la dernière fois',
+    });
+    expect(target([workout(1, 'x', [felt(null, 10, 'hard')])])?.text).toBe('autant de reps que la dernière fois');
+    expect(target([workout(1, 'x', [felt(null, 10, 'easy')])])).toEqual({ kind: 'reps', text: 'une rep de plus' });
+    const plank = historyIndex([workout(1, 'x', [felt(null, 45, 'hard')])]).get('x');
+    expect(nextTarget(plank, 'timed')).toEqual({ kind: 'reps', text: 'refaire 45 s', why: 'difficile la dernière fois' });
+  });
+
   it('donne en cardio la meilleure série de la dernière fois à battre', () => {
     const hist = historyIndex([workout(1, 'x', [cardio(2.8, 600), cardio(1, 300)])]).get('x');
     expect(nextTarget(hist, 'cardio', 'km')).toEqual({ kind: 'reps', text: 'battre 2,8 km en 10 min' });
@@ -713,6 +887,104 @@ describe('objectif du jour', () => {
     // Sans distance notée : la plus longue durée, à refaire.
     const free = historyIndex([workout(1, 'x', [cardio(null, 300), cardio(null, 900)])]).get('x');
     expect(nextTarget(free, 'cardio')).toEqual({ kind: 'reps', text: 'refaire 15 min' });
+  });
+});
+
+describe('journal', () => {
+  const log = (date: string, more: Partial<DayLog> = {}): DayLog => ({ id: date, date, ...more });
+  const green = (date: string) => log(date, { lunch: 'clean', dinner: 'clean', steps: 10 });
+
+  it('décale une date en passant les fins de mois et d’année', () => {
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28');
+    expect(addDays('2026-12-10', 0)).toBe('2026-12-10');
+  });
+
+  it('ne conserve que ce qui est noté', () => {
+    expect(cleanDay(log('2026-12-10', { lunch: undefined, pushups: [], rope: [], runs: [] }))).toBeNull();
+    expect(cleanDay(log('2026-12-10', { lunch: 'cheat', pushups: [] }))).toEqual(log('2026-12-10', { lunch: 'cheat' }));
+    expect(cleanDay({ ...log('2026-12-10', { pushups: [25] }), id: 'autre' })?.id).toBe('2026-12-10');
+  });
+
+  it('colore les pas : vert dès 10K, orange à 5K, rouge si rien n’est coché un jour qui compte', () => {
+    expect(stepsLevel(20, true)).toBe('good');
+    expect(stepsLevel(10, false)).toBe('good');
+    expect(stepsLevel(5, true)).toBe('mid');
+    expect(stepsLevel(undefined, true)).toBe('bad');
+    expect(stepsLevel(undefined, false)).toBeNull();
+  });
+
+  it('ne juge les pas non cochés qu’entre le premier jour noté et la veille', () => {
+    const today = '2026-12-11';
+    const first = '2026-12-08';
+    const marks = (date: string, day?: DayLog) => dayMarks(day, date, first, today);
+    expect(marks('2026-12-07').steps).toBeNull();
+    expect(marks('2026-12-09')).toEqual({ lunch: null, dinner: null, steps: 'bad' });
+    expect(marks('2026-12-11').steps).toBeNull();
+    expect(marks('2026-12-11', log(today, { steps: 5, lunch: 'medium', dinner: 'cheat' }))).toEqual({
+      lunch: 'mid',
+      dinner: 'bad',
+      steps: 'mid',
+    });
+    // Journal vide : aucun jour n'est jugé.
+    expect(dayMarks(undefined, '2026-12-09', null, today).steps).toBeNull();
+  });
+
+  it('décrit un jour en clair', () => {
+    const day = log('2026-12-09', { lunch: 'clean', steps: 15 });
+    expect(describeDay(day, dayMarks(day, day.date, day.date, '2026-12-11'))).toBe('midi propre, soir non noté, 15K pas');
+    expect(describeDay(undefined, { lunch: null, dinner: null, steps: 'bad' })).toBe(
+      'midi non noté, soir non noté, moins de 5K pas',
+    );
+    expect(describeDay(undefined, { lunch: null, dinner: null, steps: null })).toBe(
+      'midi non noté, soir non noté, pas non notés',
+    );
+  });
+
+  it('compte les jours verts d’affilée', () => {
+    const days = [
+      green('2026-12-01'),
+      green('2026-12-02'),
+      green('2026-12-03'),
+      log('2026-12-04', { lunch: 'clean', dinner: 'medium', steps: 10 }),
+      green('2026-12-09'),
+      green('2026-12-10'),
+    ];
+    // Aujourd'hui pas encore vert : la série en cours s'arrête à hier.
+    expect(greenStreaks(days, '2026-12-11')).toEqual({ current: 2, best: 3 });
+    expect(greenStreaks([...days, green('2026-12-11')], '2026-12-11')).toEqual({ current: 3, best: 3 });
+    // Un jour sauté, et la série repart de zéro.
+    expect(greenStreaks(days, '2026-12-12')).toEqual({ current: 0, best: 3 });
+    expect(greenStreaks([], '2026-12-11')).toEqual({ current: 0, best: 0 });
+    // Vert : midi et soir propres, et 10K pas au moins.
+    expect(greenStreaks([log('2026-12-11', { lunch: 'clean', dinner: 'clean', steps: 5 })], '2026-12-11').current).toBe(0);
+  });
+
+  it('dispose le mois en semaines commençant le lundi', () => {
+    // Le 1er décembre 2026 est un mardi ; le 1er février 2027, un lundi.
+    const december = monthCells(2026, 11);
+    expect(december.slice(0, 3)).toEqual([null, '2026-12-01', '2026-12-02']);
+    expect(december).toHaveLength(32);
+    const february = monthCells(2027, 1);
+    expect(february[0]).toBe('2027-02-01');
+    expect(february).toHaveLength(28);
+  });
+
+  it('résume un mois : jours verts et jours notés', () => {
+    const days = [green('2026-11-30'), green('2026-12-01'), log('2026-12-02', { steps: 5 }), green('2026-12-03')];
+    expect(monthSummary(days, 2026, 11)).toEqual({ green: 2, logged: 3 });
+    expect(monthSummary(days, 2026, 9)).toEqual({ green: 0, logged: 0 });
+  });
+
+  it('additionne les activités du jour', () => {
+    expect(runTotals([{ seconds: 1920, km: 5.2 }, { seconds: 600 }, { seconds: 300, km: 0.85 }])).toEqual({
+      seconds: 2820,
+      km: 6.05,
+    });
+    expect(runTotals(undefined)).toEqual({ seconds: 0, km: 0 });
+    expect(hasActivity(log('2026-12-10', { lunch: 'clean' }))).toBe(false);
+    expect(hasActivity(log('2026-12-10', { rope: [300] }))).toBe(true);
+    expect(hasActivity(undefined)).toBe(false);
   });
 });
 

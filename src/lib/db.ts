@@ -1,10 +1,11 @@
-// Accès minimal à IndexedDB : quatre collections indexées par `id`,
+// Accès minimal à IndexedDB : cinq collections indexées par `id`,
 // plus un magasin clé-valeur pour les réglages et l'état en cours.
-import type { BodyWeight, Exercise, RestTimer, Settings, Template, Workout } from './types';
+import type { BodyWeight, DayLog, Exercise, RestTimer, Settings, Template, Workout } from './types';
 
 const DB_NAME = 'forge';
-const DB_VERSION = 1;
-const COLLECTIONS = ['exercises', 'workouts', 'bodyweights', 'templates'] as const;
+// Version 2 : ajout du journal quotidien (`days`).
+const DB_VERSION = 2;
+const COLLECTIONS = ['exercises', 'workouts', 'bodyweights', 'templates', 'days'] as const;
 const KV = 'kv';
 
 export type CollectionName = (typeof COLLECTIONS)[number];
@@ -21,6 +22,7 @@ export interface Snapshot {
   workouts: Workout[];
   bodyweights: BodyWeight[];
   templates: Template[];
+  days: DayLog[];
   settings: Partial<Settings> | undefined;
   active: Workout | undefined;
   rest: RestTimer | undefined;
@@ -38,9 +40,16 @@ function open(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(KV)) db.createObjectStore(KV);
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Une version plus récente de l'appli veut faire évoluer la base : on lui laisse la place.
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error('Base de données bloquée par un autre onglet'));
+    // Base encore ouverte par un autre onglet resté sur l'ancienne version : l'ouverture aboutit
+    // dès qu'il est fermé. On attend, plutôt que de travailler sans rien enregistrer.
+    req.onblocked = () => console.warn('Base de données en attente : ferme les autres onglets de Forge.');
   });
   return dbPromise;
 }
@@ -64,16 +73,17 @@ export async function loadAll(): Promise<Snapshot> {
   const db = await open();
   const tx = db.transaction([...COLLECTIONS, KV], 'readonly');
   const kv = tx.objectStore(KV);
-  const [exercises, workouts, bodyweights, templates, settings, active, rest] = await Promise.all([
+  const [exercises, workouts, bodyweights, templates, days, settings, active, rest] = await Promise.all([
     result(tx.objectStore('exercises').getAll() as IDBRequest<Exercise[]>),
     result(tx.objectStore('workouts').getAll() as IDBRequest<Workout[]>),
     result(tx.objectStore('bodyweights').getAll() as IDBRequest<BodyWeight[]>),
     result(tx.objectStore('templates').getAll() as IDBRequest<Template[]>),
+    result(tx.objectStore('days').getAll() as IDBRequest<DayLog[]>),
     result(kv.get('settings') as IDBRequest<Partial<Settings> | undefined>),
     result(kv.get('active') as IDBRequest<Workout | undefined>),
     result(kv.get('rest') as IDBRequest<RestTimer | undefined>),
   ]);
-  return { exercises, workouts, bodyweights, templates, settings, active, rest };
+  return { exercises, workouts, bodyweights, templates, days, settings, active, rest };
 }
 
 // Les écritures sont enchaînées pour garantir leur ordre.

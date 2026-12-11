@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import { cx, fmtDurationInput, fmtInput, fmtNum, parseDuration, parseNum } from '../lib/format';
 import { useScrollMemory } from '../lib/hooks';
 import { goBack, type SheetHandle } from '../lib/router';
-import { useToasts } from '../lib/toast';
+import { dismissToast, useToasts } from '../lib/toast';
+import type { Level } from '../lib/types';
 import { Icon, type IconName } from './Icon';
 
 // ---------- Structure d'écran ----------
@@ -130,6 +131,41 @@ export function Segmented<T extends string>({
           {o.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/**
+ * Choix d'un niveau parmi quelques-uns, chacun avec sa pastille de couleur (vert, orange, rouge).
+ * Toucher le choix en cours l'efface.
+ */
+export function LevelPicker<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+}: {
+  options: { value: T; label: string; level: Level }[];
+  value: T | undefined;
+  onChange: (v: T | undefined) => void;
+  label: string;
+}) {
+  return (
+    <div className="levels" role="group" aria-label={label}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <button
+            key={o.value}
+            className={cx('level', `is-${o.level}`, on && 'is-on')}
+            aria-pressed={on}
+            onClick={() => onChange(on ? undefined : o.value)}
+          >
+            <span className="level-dot" />
+            {o.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -411,9 +447,19 @@ export function Toasts() {
   return createPortal(
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => (
-        <div key={t.id} className={cx('toast', `toast-${t.kind}`)}>
+        <div key={t.id} className={cx('toast', `toast-${t.kind}`, t.action && 'has-action')}>
           {t.kind === 'pr' && <Icon name="trophy" size={20} />}
           <span>{t.message}</span>
+          {t.action && (
+            <button
+              onClick={() => {
+                t.action?.run();
+                dismissToast(t.id);
+              }}
+            >
+              {t.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>,

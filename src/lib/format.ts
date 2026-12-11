@@ -122,6 +122,13 @@ export function fromIso(iso: string): Date {
   return new Date(y, m - 1, d, 12);
 }
 
+/** Date décalée de `days` jours : addDays('2026-12-31', 1) → '2027-01-01'. */
+export function addDays(iso: string, days: number): string {
+  const d = fromIso(iso);
+  d.setDate(d.getDate() + days);
+  return isoDate(d);
+}
+
 const dfShort = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' });
 const dfShortYear = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const dfWeekdayDay = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });

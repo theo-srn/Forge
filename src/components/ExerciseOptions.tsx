@@ -1,13 +1,66 @@
-// Réglages d'un exercice partagés par sa fiche et par la séance : type de séries, unité et note.
+// Réglages d'un exercice partagés par sa fiche et par la séance : récup, type de séries, unité et note.
 import { useEffect, useRef, useState } from 'react';
 import { NOTE_MAX } from '../lib/backup';
-import { plural } from '../lib/format';
+import { fmtClock, plural } from '../lib/format';
 import { KIND_HINT, kindOf, KINDS, unitOf, UNITS } from '../lib/kind';
 import { type SheetHandle, useSheet } from '../lib/router';
-import { loadedSetCount, setExerciseKind, setExerciseNote, setExerciseUnit } from '../lib/store';
+import {
+  loadedSetCount,
+  setExerciseKind,
+  setExerciseNote,
+  setExerciseRest,
+  setExerciseUnit,
+  useStore,
+} from '../lib/store';
 import { toast } from '../lib/toast';
 import type { Exercise, ExerciseKind } from '../lib/types';
-import { ConfirmSheet, Segmented, Sheet } from './ui';
+import { ConfirmSheet, Segmented, Sheet, Stepper } from './ui';
+
+/**
+ * Temps de récup d'un exercice : soit le temps par défaut (celui des réglages), soit un temps
+ * qui lui est propre. Le choix est toujours affiché : on voit lequel des deux s'applique.
+ */
+export function RestRow({ exercise }: { exercise: Exercise }) {
+  const defaultRest = useStore((s) => s.settings.restSeconds);
+  const custom = exercise.restSeconds !== undefined;
+  const rest = exercise.restSeconds ?? defaultRest;
+  const setRest = (seconds: number) => setExerciseRest(exercise.id, Math.min(600, Math.max(15, seconds)));
+
+  return (
+    <div className="row kind-row">
+      <span className="row-text">
+        <strong>Temps de récup</strong>
+        <small>
+          {custom
+            ? 'Cet exercice a son propre temps : celui des réglages ne s’applique pas.'
+            : 'Le temps par défaut, celui des réglages, commun à tous les exercices.'}
+        </small>
+      </span>
+      <Segmented
+        label="Temps de récup de l'exercice"
+        value={custom ? 'custom' : 'default'}
+        // « Personnalisé » part du temps en cours, à ajuster ensuite.
+        onChange={(mode) => setExerciseRest(exercise.id, mode === 'custom' ? rest : undefined)}
+        options={[
+          { value: 'default', label: `Par défaut · ${fmtClock(defaultRest)}` },
+          { value: 'custom', label: 'Personnalisé' },
+        ]}
+      />
+      {custom && (
+        <div className="rest-custom">
+          <span>Récup pour cet exercice</span>
+          <Stepper
+            display={fmtClock(rest)}
+            onMinus={() => setRest(rest - 15)}
+            onPlus={() => setRest(rest + 15)}
+            minusLabel="Réduire la récup de 15 secondes"
+            plusLabel="Allonger la récup de 15 secondes"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Choix du type de séries : reps, assisté, durée ou cardio — et, en cardio, de ce que compte la machine. */
 export function KindRow({ exercise }: { exercise: Exercise }) {

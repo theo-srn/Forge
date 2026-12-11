@@ -9,6 +9,7 @@ import { useStore } from './lib/store';
 import type { ThemeSetting } from './lib/types';
 import { ExerciseDetailScreen, ExercisesScreen } from './screens/ExercisesScreen';
 import { HistoryScreen, WorkoutDetailScreen } from './screens/HistoryScreen';
+import { JournalScreen } from './screens/JournalScreen';
 import { SessionScreen } from './screens/SessionScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { TemplateScreen } from './screens/TemplateScreen';
@@ -90,6 +91,10 @@ export default function App() {
     case 'poids':
       tab = 'poids';
       screen = <WeightScreen />;
+      break;
+    case 'journal':
+      tab = 'journal';
+      screen = <JournalScreen />;
       break;
     case 'reglages':
       screen = <SettingsScreen />;

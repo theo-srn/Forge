@@ -1,6 +1,6 @@
 // Onglet « Exercices » : bibliothèque, puis fiche d'un exercice (records, courbe, historique).
 import { useMemo, useState } from 'react';
-import { KindRow, NoteSheet } from '../components/ExerciseOptions';
+import { KindRow, NoteSheet, RestRow } from '../components/ExerciseOptions';
 import { useLastUsed } from '../components/ExercisePicker';
 import { Icon } from '../components/Icon';
 import { type ChartPoint, LineChart } from '../components/LineChart';
@@ -13,14 +13,14 @@ import {
   Segmented,
   Sheet,
   SheetAction,
-  Stepper,
   Tile,
   TopBar,
 } from '../components/ui';
+import { groupExercises, isBuiltin } from '../lib/catalog';
+import { feelLabel, feelLevel } from '../lib/feel';
 import {
   cleanName,
   cx,
-  fmtClock,
   fmtDate,
   fmtDateWeekday,
   fmtDistance,
@@ -41,14 +41,7 @@ import { muscleLabel, MUSCLES, musclesOf } from '../lib/muscles';
 import { goBack, navigate, useSheet } from '../lib/router';
 import { searchExercises } from '../lib/search';
 import { type ExerciseHistory, historyIndex, prLabel } from '../lib/stats';
-import {
-  createExercise,
-  deleteExercise,
-  renameExercise,
-  setExerciseMuscles,
-  setExerciseRest,
-  useStore,
-} from '../lib/store';
+import { createExercise, deleteExercise, renameExercise, setExerciseMuscles, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { CardioUnit, Exercise, MuscleId } from '../lib/types';
 
@@ -59,14 +52,12 @@ export function ExercisesScreen() {
   const [query, setQuery] = useState('');
   const index = historyIndex(workouts);
 
-  const { matches, exact } = useMemo(() => {
-    const res = searchExercises(exercises, query, lastUsed);
-    // Sans recherche : ordre alphabétique, plus simple pour retrouver un exercice.
-    if (!query.trim()) res.matches.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-    return res;
-  }, [exercises, query, lastUsed]);
+  const { matches, exact } = useMemo(() => searchExercises(exercises, query, lastUsed), [exercises, query, lastUsed]);
+  // Sans recherche : toute la bibliothèque, rangée par groupe.
+  const groups = useMemo(() => groupExercises(exercises), [exercises]);
   const name = cleanName(query);
-  const canCreate = name.length > 0 && !exact;
+  const searching = name.length > 0;
+  const canCreate = searching && !exact;
 
   const create = () => {
     const created = createExercise(name);
@@ -74,6 +65,37 @@ export function ExercisesScreen() {
       setQuery('');
       navigate(`/exercices/${created.id}`);
     }
+  };
+
+  const row = (e: Exercise) => {
+    const hist = index.get(e.id);
+    const used = lastUsed.get(e.id);
+    const best = hist?.bests;
+    const { timed, unit } = formatOf(e);
+    // Repère affiché à droite : distance ou durée, charge (ou aide) record, sinon répétitions.
+    const value = !best
+      ? null
+      : unit
+        ? best.distance > 0
+          ? fmtDistance(best.distance, unit)
+          : fmtEffort(best.reps)
+        : timed
+          ? fmtSeconds(best.reps)
+          : best.weight !== 0
+            ? fmtLoad(best.weight)
+            : `${best.weightReps} reps`;
+    return (
+      <button key={e.id} className={cx('card list-row', !used && 'is-unused')} onClick={() => navigate(`/exercices/${e.id}`)}>
+        <span className="list-text">
+          <strong>{e.name}</strong>
+          <small>
+            {used ? `${plural(hist?.sessions.length ?? 0, 'séance')} · dernière ${fmtRelative(used)}` : 'Jamais réalisé'}
+          </small>
+        </span>
+        {value && <span className="list-value">{value}</span>}
+        <Icon name="chevronRight" size={18} className="muted" />
+      </button>
+    );
   };
 
   return (
@@ -126,47 +148,18 @@ export function ExercisesScreen() {
         </button>
       )}
 
-      {exercises.length === 0 && !canCreate ? (
-        <Empty icon="list" title="Ta bibliothèque est vide">
-          Elle se remplit toute seule : chaque exercice ajouté pendant une séance y est enregistré, avec
-          l'historique de tes perfs.
-        </Empty>
+      {searching ? (
+        <div className="stack">{matches.map(row)}</div>
       ) : (
-        <div className="stack">
-          {matches.map((e) => {
-            const hist = index.get(e.id);
-            const used = lastUsed.get(e.id);
-            const best = hist?.bests;
-            const { timed, unit } = formatOf(e);
-            // Repère affiché à droite : distance ou durée, charge (ou aide) record, sinon répétitions.
-            const value = !best
-              ? null
-              : unit
-                ? best.distance > 0
-                  ? fmtDistance(best.distance, unit)
-                  : fmtEffort(best.reps)
-                : timed
-                  ? fmtSeconds(best.reps)
-                  : best.weight !== 0
-                    ? fmtLoad(best.weight)
-                    : `${best.weightReps} reps`;
-            return (
-              <button key={e.id} className="card list-row" onClick={() => navigate(`/exercices/${e.id}`)}>
-                <span className="list-text">
-                  <strong>{e.name}</strong>
-                  <small>
-                    {used
-                      ? `${plural(hist?.sessions.length ?? 0, 'séance')} · dernière ${fmtRelative(used)}`
-                      : 'Jamais réalisé'}
-                  </small>
-                </span>
-                {value && <span className="list-value">{value}</span>}
-                <Icon name="chevronRight" size={18} className="muted" />
-              </button>
-            );
-          })}
-          {matches.length === 0 && !canCreate && <p className="hint-card">Aucun exercice ne correspond.</p>}
-        </div>
+        groups.map((g) => (
+          <section key={g.label} className="section">
+            <header className="section-head">
+              <h2>{g.label}</h2>
+              <span className="section-count">{g.items.length}</span>
+            </header>
+            <div className="stack">{g.items.map(row)}</div>
+          </section>
+        ))
       )}
     </Screen>
   );
@@ -243,8 +236,9 @@ export function ExerciseDetailScreen({ id }: { id: string }) {
 
 function ExerciseDetail({ exercise }: { exercise: Exercise }) {
   const workouts = useStore((s) => s.workouts);
-  const defaultRest = useStore((s) => s.settings.restSeconds);
   const hist = historyIndex(workouts).get(exercise.id);
+  // Exercice de la liste de base : ni renommé, ni supprimé.
+  const builtin = isBuiltin(exercise.name);
   const sessions = hist?.sessions ?? [];
   const bests = hist?.bests;
   const format = formatOf(exercise);
@@ -289,9 +283,6 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
     return `${fmtSigned(v, metric === 'volume' ? 0 : 1)} ${info.unit}`;
   };
 
-  const rest = exercise.restSeconds ?? defaultRest;
-  const setRest = (seconds: number) => setExerciseRest(exercise.id, Math.min(600, Math.max(15, seconds)));
-
   const muscles = musclesOf(exercise);
   const toggleMuscle = (id: MuscleId) => {
     const next = muscles.includes(id) ? muscles.filter((m) => m !== id) : [...muscles, id];
@@ -314,7 +305,7 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
         <TopBar
           title={exercise.name}
           back="/exercices"
-          right={<IconButton icon="more" label="Options de l'exercice" onClick={menu.open} />}
+          right={builtin ? undefined : <IconButton icon="more" label="Options de l'exercice" onClick={menu.open} />}
         />
       }
     >
@@ -423,27 +414,7 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
       )}
 
       <section className="card group">
-        <div className="row">
-          <span className="row-text">
-            <strong>Temps de récup</strong>
-            <small>
-              {exercise.restSeconds === undefined ? (
-                `Réglage par défaut (${fmtClock(defaultRest)})`
-              ) : (
-                <button className="link link-inline" onClick={() => setExerciseRest(exercise.id, undefined)}>
-                  Revenir au réglage par défaut
-                </button>
-              )}
-            </small>
-          </span>
-          <Stepper
-            display={fmtClock(rest)}
-            onMinus={() => setRest(rest - 15)}
-            onPlus={() => setRest(rest + 15)}
-            minusLabel="Réduire la récup de 15 secondes"
-            plusLabel="Allonger la récup de 15 secondes"
-          />
-        </div>
+        <RestRow exercise={exercise} />
         <KindRow exercise={exercise} />
         <button className="row row-btn" onClick={noteSheet.open}>
           <span className="row-text">
@@ -495,10 +466,15 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
                     <span
                       key={set.setId}
                       className={set.pr ? 'chip is-pr' : 'chip'}
-                      title={set.pr ? prLabel(set.pr, set.weight, format) : undefined}
+                      title={
+                        [set.pr && prLabel(set.pr, set.weight, format), set.feel && feelLabel(set.feel)]
+                          .filter(Boolean)
+                          .join(' · ') || undefined
+                      }
                     >
                       {set.pr && <Icon name="trophy" size={13} />}
                       {shortSet(set.weight, set.reps, format, set.distance)}
+                      {set.feel && <span className={`feel-dot is-${feelLevel(set.feel)}`} />}
                     </span>
                   ))}
                 </span>
@@ -535,6 +511,8 @@ function ExerciseDetail({ exercise }: { exercise: Exercise }) {
           </button>
         </div>
       </Sheet>
+
+      {builtin && <p className="about">Exercice de la liste de base : il ne peut être ni renommé ni supprimé.</p>}
 
       <NoteSheet sheet={noteSheet} exercise={exercise} />
 

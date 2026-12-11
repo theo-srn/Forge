@@ -85,6 +85,16 @@ export function removeSet(w: Workout, entryId: ID, setId: ID): Workout {
   return mapEntry(w, entryId, (e) => ({ ...e, sets: e.sets.filter((s) => s.id !== setId) }));
 }
 
+/** Remet une série supprimée à sa place (annulation). */
+export function insertSet(w: Workout, entryId: ID, set: WorkoutSet, index: number): Workout {
+  return mapEntry(w, entryId, (e) => {
+    if (e.sets.some((s) => s.id === set.id)) return e;
+    const sets = [...e.sets];
+    sets.splice(Math.max(0, Math.min(index, sets.length)), 0, set);
+    return { ...e, sets };
+  });
+}
+
 export function removeEntry(w: Workout, entryId: ID): Workout {
   return { ...w, exercises: w.exercises.filter((e) => e.id !== entryId) };
 }

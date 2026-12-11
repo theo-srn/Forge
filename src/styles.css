@@ -26,6 +26,15 @@
   --gold-soft: rgba(251, 191, 36, 0.15);
   --danger: #ff6b6b;
   --danger-ink: #2a0505;
+
+  /* Niveaux du journal et du ressenti : vert, orange, rouge — trio vérifié pour rester
+     distinguable en cas de daltonisme, sur la surface des cartes. */
+  --good: #3ddcaa;
+  --mid: #f9b824;
+  --bad: #f25757;
+  --good-soft: rgba(61, 220, 170, 0.16);
+  --mid-soft: rgba(249, 184, 36, 0.16);
+  --bad-soft: rgba(242, 87, 87, 0.17);
   --statusbar: #0d0e10;
   --backdrop: rgba(0, 0, 0, 0.6);
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
@@ -64,6 +73,12 @@
   --gold-soft: rgba(224, 161, 6, 0.18);
   --danger: #d83a3a;
   --danger-ink: #ffffff;
+  --good: #10a886;
+  --mid: #c58600;
+  --bad: #c9283a;
+  --good-soft: rgba(16, 168, 134, 0.14);
+  --mid-soft: rgba(197, 134, 0, 0.15);
+  --bad-soft: rgba(201, 40, 58, 0.12);
   /* Sur iPhone installé, l'heure et la batterie s'affichent en blanc : la bande reste sombre. */
   --statusbar: #17181b;
   --backdrop: rgba(20, 20, 30, 0.45);
@@ -279,7 +294,8 @@ small {
   background: var(--surface-2);
 }
 
-.icon-btn.is-faded {
+.icon-btn.is-faded,
+.icon-btn:disabled {
   opacity: 0.25;
 }
 
@@ -592,6 +608,16 @@ button.card:active,
   flex: none;
 }
 
+/* Temps de récup propre à l'exercice, sous le choix « Par défaut / Personnalisé ». */
+.rest-custom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
 .note-form {
   flex: 1;
   overflow-y: auto;
@@ -754,6 +780,67 @@ button.card:active,
   font-size: 16px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+/* Choix d'un niveau : la pastille porte la couleur, le texte reste à l'encre. */
+
+.levels {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.level {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 42px;
+  padding: 0 4px;
+  border: 1.5px solid transparent;
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.is-good {
+  --level: var(--good);
+  --level-soft: var(--good-soft);
+}
+
+.is-mid {
+  --level: var(--mid);
+  --level-soft: var(--mid-soft);
+}
+
+.is-bad {
+  --level: var(--bad);
+  --level-soft: var(--bad-soft);
+}
+
+.level-dot,
+.feel-dot {
+  flex: none;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--level, var(--text-3));
+}
+
+.level.is-on {
+  border-color: var(--level);
+  background: var(--level-soft);
+  color: var(--text);
+}
+
+.level:active {
+  opacity: 0.75;
 }
 
 .text-input {
@@ -1024,6 +1111,19 @@ button.card:active,
   padding-left: 12px;
 }
 
+/* Exercice jamais réalisé : une ligne plus basse, le nom seul. */
+.list-row.is-unused {
+  min-height: 52px;
+}
+
+.list-row.is-unused strong {
+  font-weight: 500;
+}
+
+.list-row.is-unused small {
+  display: none;
+}
+
 .list-create strong,
 .picker-create strong {
   color: var(--accent-text);
@@ -1174,7 +1274,14 @@ button.card:active,
 }
 
 .ex-target .icon {
+  flex: none;
   color: var(--accent-text);
+}
+
+/* Ce qui a orienté l'objectif : « facile la dernière fois ». */
+.ex-target small {
+  color: var(--text-2);
+  font-weight: 500;
 }
 
 .set-row {
@@ -1216,6 +1323,7 @@ button.card:active,
 }
 
 .set-num {
+  position: relative;
   width: 36px;
   height: 36px;
   display: grid;
@@ -1233,6 +1341,18 @@ button.card:active,
   color: var(--gold-text);
 }
 
+/* Ressenti noté sur la série : une pastille au coin du numéro. */
+.set-feel {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--level);
+}
+
 .set-prev {
   overflow: hidden;
   white-space: nowrap;
@@ -1241,6 +1361,12 @@ button.card:active,
   font-size: 14px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+/* Ressenti de la dernière fois, devant la série précédente. */
+.set-prev .feel-dot {
+  margin-right: 5px;
+  vertical-align: 1px;
 }
 
 .set-input {
@@ -1347,6 +1473,57 @@ button.card:active,
   background: var(--surface-2);
 }
 
+/* Pied de carte : ajouter une série, retirer la dernière. */
+.ex-foot {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.ex-foot .ex-add-set {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+  white-space: nowrap;
+}
+
+/* Ressenti d'une série, dans le détail d'une séance. */
+.feel-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Ressenti dans le panneau d'une série. */
+.feel-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 4px 10px;
+}
+
+.feel-box h3 {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.feel-box p {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 /* Séries en lecture seule (détail d'une séance) */
 
 .set-list {
@@ -1448,7 +1625,7 @@ button.card:active,
   flex: none;
   position: relative;
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   margin: 0 10px 8px;
   padding: 11px 8px 9px 16px;
@@ -1473,9 +1650,40 @@ button.card:active,
   transition: transform 0.2s linear;
 }
 
+.restbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .restbar-main {
   flex: 1;
   min-width: 0;
+}
+
+/* Ressenti de la série qui vient d'être validée. */
+.restbar .levels {
+  margin-left: -8px;
+}
+
+.restbar .level {
+  height: 40px;
+  background: var(--surface-3);
+}
+
+.restbar .level.is-on {
+  background: var(--level-soft);
+}
+
+.restbar.is-over .level {
+  border-color: transparent;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.restbar.is-over .level.is-on {
+  border-color: var(--bg);
+  box-shadow: inset 0 0 0 2px var(--level);
 }
 
 .restbar-label {
@@ -1580,7 +1788,7 @@ button.card:active,
 .tabbar {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   padding: 4px max(6px, var(--safe-r)) calc(4px + var(--safe-b)) max(6px, var(--safe-l));
   border-top: 1px solid var(--line);
   background: var(--surface);
@@ -2165,6 +2373,10 @@ button.card:active,
   color: var(--gold-text);
 }
 
+.chip .feel-dot {
+  margin-left: 2px;
+}
+
 /* ---------- Poids de corps ---------- */
 
 .weigh {
@@ -2282,6 +2494,322 @@ button.card:active,
   font-variant-numeric: tabular-nums;
 }
 
+/* ---------- Journal ---------- */
+
+.day-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  scroll-margin-top: 12px;
+}
+
+.day-nav-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  text-align: center;
+}
+
+.day-nav-text strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.day-nav-text small {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.day-today {
+  align-self: center;
+  margin: -6px 0;
+}
+
+.j-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+
+.j-title {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.j-line {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.j-label {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.j-hint {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* Une activité : total, saisies déjà notées, puis de quoi en ajouter une. */
+.act {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.act + .act {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.act-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.act-head strong {
+  flex: none;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.act-head span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.act-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.act-form .set-input {
+  flex: none;
+  width: 68px;
+}
+
+.act-unit {
+  margin-right: 4px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+
+.act-add {
+  height: 44px;
+  margin-left: auto;
+  background: var(--surface-2);
+  color: var(--accent-text);
+}
+
+.chip-x {
+  gap: 6px;
+  height: 32px;
+  padding-right: 7px;
+  color: var(--text);
+}
+
+.chip-x .icon {
+  color: var(--text-3);
+}
+
+/* Calendrier du mois : sous chaque jour, trois marques (midi, soir, pas) qui se suivent
+   d'un jour à l'autre — une semaine toute verte dessine un ruban continu. */
+
+.cal {
+  padding: 6px 10px 12px;
+}
+
+.cal-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 -4px;
+}
+
+.cal-head-text {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+
+.cal-head-text h3 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.cal-head-text small {
+  display: block;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.cal-week {
+  margin: 6px 0 2px;
+}
+
+.cal-week span {
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.cal-day {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px 2px 4px;
+  border: 1.5px solid transparent;
+  border-radius: 10px;
+  color: var(--text);
+}
+
+.cal-day:disabled {
+  opacity: 0.3;
+}
+
+.cal-day:disabled .cal-marks {
+  visibility: hidden;
+}
+
+.cal-day.is-sel {
+  border-color: var(--text);
+  background: var(--surface-2);
+}
+
+.cal-num {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-day.is-today .cal-num {
+  color: var(--accent-text);
+  font-weight: 800;
+}
+
+.cal-marks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  height: 10px;
+}
+
+.cal-marks i,
+.cal-legend i {
+  display: block;
+  border-radius: 2.5px;
+  background: var(--surface-3);
+}
+
+.cal-marks i.is-good,
+.cal-marks i.is-mid,
+.cal-marks i.is-bad,
+.cal-legend i.is-good,
+.cal-legend i.is-mid,
+.cal-legend i.is-bad {
+  background: var(--level);
+}
+
+.cal-day.is-sel .cal-marks i.is-none {
+  background: var(--line-strong);
+}
+
+/* Séance ou activité ce jour-là : un point sous les marques. */
+.cal-sport {
+  align-self: center;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.cal-sport.is-on {
+  background: var(--text);
+}
+
+.cal-caption {
+  margin-top: 10px;
+  padding: 0 2px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cal-caption strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cal-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 2px 0;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.cal-legend strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.cal-legend ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.cal-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-legend i {
+  flex: none;
+  width: 12px;
+  height: 10px;
+}
+
 /* ---------- Séance type ---------- */
 
 .tpl-list {
@@ -2343,6 +2871,24 @@ button.card:active,
   font-size: 15px;
   font-weight: 600;
   animation: toast-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Message avec un bouton (« Annuler ») : lui seul reçoit les touches. */
+.toast.has-action {
+  padding: 7px 7px 7px 16px;
+  pointer-events: auto;
+}
+
+.toast button {
+  flex: none;
+  height: 38px;
+  margin-left: 6px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--accent-text);
+  font-size: 15px;
+  font-weight: 700;
 }
 
 .toast-pr {

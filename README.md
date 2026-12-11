@@ -2,16 +2,19 @@
 
 Application de suivi de séances de musculation, pensée pour le téléphone (PWA installable, utilisable sans réseau).
 
-- **Séance en direct** : chrono de séance, ajout d'un exercice par son nom, séries poids × répétitions, chrono de récup avec bip et vibration.
+- **Séance en direct** : chrono de séance, ajout d'un exercice par son nom, séries poids × répétitions, chrono de récup avec bip et vibration. Une série en trop se retire d'un geste (« Retirer la dernière », ou un appui sur son numéro), avec un bouton « Annuler ».
 - **Quatre types de séries** : charge × reps (sans charge : poids du corps), assisté (la charge est une aide, comptée en négatif : moins il y en a, mieux c'est), durée (un chrono par série, pour le gainage) et cardio (durée en minutes et distance en km, en mètres ou en étages, avec un chrono qui signale la durée visée : vélo, tapis, rameur, escalier…).
 - **Pré-remplissage** : un exercice ajouté reprend ce qui a été fait la dernière fois.
-- **Objectif du jour** : pour chaque exercice, une rep de plus ou la charge au-dessus, d'après tes dernières séances ; en cardio, la distance et le temps de la dernière fois à battre.
+- **Ressenti** : après chaque série, la barre de récup propose Facile / Moyen / Difficile (facultatif, modifiable en touchant le numéro de la série).
+- **Objectif du jour** : pour chaque exercice, une rep de plus ou la charge au-dessus, d'après tes dernières séances et leur ressenti (facile : on monte la charge ; difficile : on reste à la même) ; en cardio, la distance et le temps de la dernière fois à battre.
+- **Temps de récup** : un temps par défaut dans les réglages ; chaque exercice suit ce temps (« Par défaut ») ou le sien (« Personnalisé »).
 - **Notes** : un texte libre par exercice (réglages de la machine, prise…), affiché pendant la séance.
 - **Bilan de séance** : à la fin, chaque exercice est comparé à la fois précédente.
-- **Bibliothèque d'exercices** : historique, records, graphique de progression et tendance pour chaque exercice.
+- **Bibliothèque d'exercices** : une liste de base fixe, rangée par groupe musculaire, cardio compris (ces exercices ne peuvent être ni renommés ni supprimés), complétée par ceux que tu crées. Pour chaque exercice : historique, records, graphique de progression et tendance.
 - **Suivi** : calendrier des groupes musculaires avec le repos restant (repère de 48 h), et séances par semaine.
 - **Séances types** : modèles pour démarrer une séance déjà remplie.
 - **Poids du corps** : pesées et courbe d'évolution.
+- **Journal quotidien** : pour chaque jour, le repas du midi et celui du soir (propre, moyen, cheat), le palier de pas atteint (5K, 10K, 15K, 20K+) et les activités en plus (pompes par séries, corde à sauter, course à pied). La date du jour est présélectionnée, et on remonte dans les jours pour compléter un oubli. Un calendrier du mois montre trois marques par jour (midi, soir, pas) en vert, orange ou rouge, et compte les jours verts d'affilée.
 - **Sauvegarde** : export et import d'un fichier JSON, avec un rappel quand des séances ne sont dans aucune sauvegarde.
 
 ## Données
@@ -23,6 +26,21 @@ Conséquences à connaître :
 - Désinstaller l'application ou effacer les données du navigateur supprime tout. Pense à exporter une sauvegarde de temps en temps (Réglages → Exporter). Sur téléphone, l'export ouvre le menu de partage : on peut y choisir Google Drive, ou « Enregistrer dans Fichiers » sur iPhone. L'import relit le fichier depuis le même endroit.
 - Sur iPhone, installe l'application sur l'écran d'accueil : Safari peut effacer les données d'un site resté longtemps sans visite, pas celles d'une application installée.
 - Pour changer de téléphone : exporter sur l'ancien, importer sur le nouveau.
+
+### Contenu de la sauvegarde
+
+Le fichier exporté est du JSON lisible tel quel, pour suivre des tendances ailleurs (tableur, script, assistant). Les heures sont des horodatages en millisecondes, les dates des journées sont au format `AAAA-MM-JJ` (heure locale).
+
+| Clé | Contenu |
+|---|---|
+| `exercises` | Les exercices : `id`, `name`, et s'ils ont été réglés à la main `kind` (`reps`, `assisted`, `timed`, `cardio`), `unit` (`km`, `m`, `floors`), `muscles`, `restSeconds`, `note`. |
+| `workouts` | Les séances terminées : `startedAt`, `endedAt`, `name`, et `exercises[]` → `exerciseId` (renvoie à `exercises.id`) et `sets[]`. |
+| `workouts[].exercises[].sets[]` | Une série : `weight` en kg (négatif : aide ; `null` : poids du corps), `reps` (répétitions, ou durée en secondes pour un exercice chronométré ou cardio), `distance` (cardio, dans l'unité de l'exercice), `feel` (`easy`, `medium`, `hard`, s'il a été noté), `doneAt`. |
+| `bodyweights` | Les pesées : `date`, `weight` en kg. |
+| `days` | Le journal, une entrée par jour noté : `date`, `lunch` et `dinner` (`clean`, `medium`, `cheat`), `steps` (palier atteint en milliers : `5`, `10`, `15` ou `20` pour 20K et plus), `pushups` (répétitions de chaque série), `rope` (secondes de chaque passage), `runs[]` (`seconds`, et `km` s'il a été noté). |
+| `templates`, `settings` | Les séances types et les réglages. |
+
+Dans `days`, une clé absente veut dire « non noté ». Un jour sans `steps` compte dans l'application pour moins de 5 000 pas à partir du premier jour noté ; un jour absent du journal n'a rien de noté.
 
 ## Installer sur le téléphone
 
@@ -64,9 +82,9 @@ Après une mise à jour, l'application affiche un bandeau « Nouvelle version di
 
 | Dossier | Contenu |
 |---|---|
-| `src/lib/` | Logique sans interface : types, stockage IndexedDB, store, records, séance, sauvegarde, routeur, alerte sonore |
+| `src/lib/` | Logique sans interface : types, stockage IndexedDB, store, liste de base des exercices, records, séance, journal, sauvegarde, routeur, alerte sonore |
 | `src/components/` | Composants partagés : éditeur de séance, choix d'exercice, barre de récup, graphique, éléments d'interface |
-| `src/screens/` | Un fichier par écran : séance, historique, exercices, poids, réglages, séance type |
+| `src/screens/` | Un fichier par écran : séance, historique, exercices, poids, journal, réglages, séance type |
 | `src/styles.css` | Toute la feuille de style (thèmes sombre et clair) |
 | `scripts/` | Génération des icônes |
 

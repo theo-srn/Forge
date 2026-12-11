@@ -2,23 +2,27 @@
 // et chaque modification est répercutée dans IndexedDB.
 import { useSyncExternalStore } from 'react';
 import { type Backup, NOTE_MAX } from './backup';
+import { isBuiltin, missingBuiltins, withBuiltins } from './catalog';
 import * as db from './db';
 import { cleanName, norm, uid } from './format';
+import { cleanDay } from './journal';
 import { guessKind, kindOf } from './kind';
 import { historyIndex } from './stats';
 import type {
   AppState,
   BodyWeight,
   CardioUnit,
+  DayLog,
   Exercise,
   ExerciseKind,
+  Feel,
   ID,
   MuscleId,
   Settings,
   Template,
   Workout,
 } from './types';
-import { buildEntry, countLoadedSets, finalize, retypePending, weightsAsAid } from './workout';
+import { buildEntry, countLoadedSets, finalize, patchSet, retypePending, weightsAsAid } from './workout';
 
 export const DEFAULT_SETTINGS: Settings = {
   restSeconds: 90,
@@ -37,6 +41,7 @@ let state: AppState = {
   workouts: [],
   active: null,
   bodyweights: [],
+  days: [],
   templates: [],
   settings: DEFAULT_SETTINGS,
   rest: null,
@@ -86,6 +91,7 @@ function commit(patch: Partial<AppState>) {
     diffCollection('exercises', prev.exercises, state.exercises, ops);
     diffCollection('workouts', prev.workouts, state.workouts, ops);
     diffCollection('bodyweights', prev.bodyweights, state.bodyweights, ops);
+    diffCollection('days', prev.days, state.days, ops);
     diffCollection('templates', prev.templates, state.templates, ops);
     if (prev.settings !== state.settings) ops.push({ store: 'kv', key: 'settings', value: state.settings });
     if (prev.active !== state.active) ops.push({ store: 'kv', key: 'active', value: state.active ?? undefined });
@@ -96,16 +102,22 @@ function commit(patch: Partial<AppState>) {
 }
 
 const byStart = (a: Workout, b: Workout) => a.startedAt - b.startedAt;
-const byDate = (a: BodyWeight, b: BodyWeight) => a.date.localeCompare(b.date);
+const byDate = (a: { date: string }, b: { date: string }) => a.date.localeCompare(b.date);
 
 export async function initStore() {
   let patch: Partial<AppState>;
   try {
     const snap = await db.loadAll();
+    // La liste de base est complétée à chaque démarrage : une mise à jour peut l'avoir allongée.
+    const added = missingBuiltins(snap.exercises);
+    if (added.length) {
+      db.write(added.map((e) => ({ store: 'exercises', key: e.id, value: e }))).catch((err) => onPersistError(err));
+    }
     patch = {
-      exercises: snap.exercises,
+      exercises: [...snap.exercises, ...added],
       workouts: snap.workouts.sort(byStart),
       bodyweights: snap.bodyweights.sort(byDate),
+      days: snap.days.sort(byDate),
       templates: snap.templates,
       settings: { ...DEFAULT_SETTINGS, ...snap.settings },
       active: snap.active ?? null,
@@ -113,7 +125,7 @@ export async function initStore() {
     };
   } catch (err) {
     console.error(err);
-    patch = { persistent: false };
+    patch = { persistent: false, exercises: withBuiltins([]) };
   }
   state = { ...state, ...patch, ready: true };
   listeners.forEach((fn) => fn());
@@ -145,10 +157,15 @@ export function createExercise(rawName: string): Exercise | null {
   return exercise;
 }
 
-/** Renvoie `false` si le nom est vide ou déjà pris par un autre exercice. */
+/**
+ * Renvoie `false` si le nom est vide ou déjà pris par un autre exercice.
+ * Un exercice de la liste de base garde son nom.
+ */
 export function renameExercise(id: ID, rawName: string): boolean {
   const name = cleanName(rawName);
   if (!name) return false;
+  const current = state.exercises.find((e) => e.id === id);
+  if (!current || isBuiltin(current.name)) return false;
   const clash = findExerciseByName(name);
   if (clash && clash.id !== id) return false;
   commit({ exercises: state.exercises.map((e) => (e.id === id ? { ...e, name } : e)) });
@@ -217,8 +234,10 @@ export function setExerciseNote(id: ID, raw: string) {
   });
 }
 
-/** Supprime l'exercice et tout son historique. */
+/** Supprime l'exercice et tout son historique. Un exercice de la liste de base ne se supprime pas. */
 export function deleteExercise(id: ID) {
+  const target = state.exercises.find((e) => e.id === id);
+  if (!target || isBuiltin(target.name)) return;
   const strip = (w: Workout): Workout => {
     const exercises = w.exercises.filter((e) => e.exerciseId !== id);
     return exercises.length === w.exercises.length ? w : { ...w, exercises };
@@ -294,8 +313,14 @@ export function deleteWorkout(id: ID) {
 
 // ---------- Chrono de récup ----------
 
-export function startRest(seconds: number, label: string) {
-  commit({ rest: { endsAt: Date.now() + seconds * 1000, duration: seconds, label } });
+/** `set` : la série qui vient d'être validée, pour en noter le ressenti depuis la barre de récup. */
+export function startRest(seconds: number, label: string, set?: { entryId: ID; setId: ID }) {
+  commit({ rest: { endsAt: Date.now() + seconds * 1000, duration: seconds, label, ...set } });
+}
+
+/** Note (ou efface) le ressenti d'une série de la séance en cours. */
+export function setSetFeel(entryId: ID, setId: ID, feel: Feel | undefined) {
+  if (state.active) commit({ active: patchSet(state.active, entryId, setId, { feel }) });
 }
 
 export function adjustRest(deltaSeconds: number) {
@@ -322,6 +347,16 @@ export function deleteBodyWeight(date: string) {
   commit({ bodyweights: state.bodyweights.filter((b) => b.date !== date) });
 }
 
+// ---------- Journal quotidien ----------
+
+/** Modifie le journal d'un jour. Un journal où plus rien n'est noté est retiré. */
+export function updateDay(date: string, patch: Partial<Omit<DayLog, 'id' | 'date'>>) {
+  const current = state.days.find((d) => d.date === date);
+  const next = cleanDay({ ...(current ?? { id: date, date }), ...patch });
+  const others = state.days.filter((d) => d.date !== date);
+  commit({ days: next ? [...others, next].sort(byDate) : others });
+}
+
 // ---------- Séances types ----------
 
 export function saveTemplate(template: Template) {
@@ -346,9 +381,10 @@ export function updateSettings(patch: Partial<Settings>) {
 /** Remplace toutes les données par celles d'une sauvegarde. */
 export function restoreBackup(backup: Backup) {
   commit({
-    exercises: backup.exercises,
+    exercises: withBuiltins(backup.exercises),
     workouts: [...backup.workouts].sort(byStart),
     bodyweights: [...backup.bodyweights].sort(byDate),
+    days: [...backup.days].sort(byDate),
     templates: backup.templates,
     // Les données restaurées figurent dans ce fichier : il tient lieu de dernière sauvegarde.
     settings: { ...DEFAULT_SETTINGS, ...backup.settings, lastExportAt: backup.exportedAt },
@@ -359,9 +395,11 @@ export function restoreBackup(backup: Backup) {
 
 export function eraseEverything() {
   commit({
-    exercises: [],
+    // La liste de base reste en place, remise à neuf.
+    exercises: withBuiltins([]),
     workouts: [],
     bodyweights: [],
+    days: [],
     templates: [],
     active: null,
     rest: null,

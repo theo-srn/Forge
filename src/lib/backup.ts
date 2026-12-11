@@ -1,8 +1,21 @@
 // Sauvegarde et restauration des données sous forme de fichier JSON.
+import { isFeel } from './feel';
 import { isoDate } from './format';
+import { cleanDay, isMeal, isSteps } from './journal';
 import { isKind, isUnit } from './kind';
 import { isMuscleId } from './muscles';
-import type { AppState, BodyWeight, Exercise, Settings, Template, Workout, WorkoutExercise, WorkoutSet } from './types';
+import type {
+  AppState,
+  BodyWeight,
+  DayLog,
+  Exercise,
+  RunEntry,
+  Settings,
+  Template,
+  Workout,
+  WorkoutExercise,
+  WorkoutSet,
+} from './types';
 
 export interface Backup {
   app: 'forge';
@@ -11,6 +24,8 @@ export interface Backup {
   exercises: Exercise[];
   workouts: Workout[];
   bodyweights: BodyWeight[];
+  /** Journal quotidien. Absent des sauvegardes faites avant la version 1.4. */
+  days: DayLog[];
   templates: Template[];
   settings: Partial<Settings>;
 }
@@ -23,6 +38,7 @@ export function makeBackup(state: AppState): Backup {
     exercises: state.exercises,
     workouts: state.workouts,
     bodyweights: state.bodyweights,
+    days: state.days,
     templates: state.templates,
     settings: state.settings,
   };
@@ -36,6 +52,9 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const positive = (v: unknown): v is number => isNum(v) && v > 0;
+const whole = (n: number) => Math.max(1, Math.round(n));
 
 function readSet(v: unknown): WorkoutSet | null {
   if (!isObj(v) || !isStr(v.id)) return null;
@@ -46,6 +65,7 @@ function readSet(v: unknown): WorkoutSet | null {
     done: v.done === true,
     ...(isNum(v.doneAt) ? { doneAt: v.doneAt } : {}),
     ...(isNum(v.distance) && v.distance > 0 ? { distance: v.distance } : {}),
+    ...(isFeel(v.feel) ? { feel: v.feel } : {}),
   };
 }
 
@@ -80,8 +100,27 @@ function readExercise(v: unknown): Exercise | null {
 }
 
 function readBodyWeight(v: unknown): BodyWeight | null {
-  if (!isObj(v) || !isStr(v.date) || !/^\d{4}-\d{2}-\d{2}$/.test(v.date) || !isNum(v.weight)) return null;
+  if (!isObj(v) || !isDate(v.date) || !isNum(v.weight)) return null;
   return { id: v.date, date: v.date, weight: v.weight };
+}
+
+function readRun(v: unknown): RunEntry | null {
+  if (!isObj(v) || !positive(v.seconds)) return null;
+  return { seconds: whole(v.seconds), ...(positive(v.km) ? { km: v.km } : {}) };
+}
+
+function readDay(v: unknown): DayLog | null {
+  if (!isObj(v) || !isDate(v.date)) return null;
+  return cleanDay({
+    id: v.date,
+    date: v.date,
+    ...(isMeal(v.lunch) ? { lunch: v.lunch } : {}),
+    ...(isMeal(v.dinner) ? { dinner: v.dinner } : {}),
+    ...(isSteps(v.steps) ? { steps: v.steps } : {}),
+    pushups: list(v.pushups).filter(positive).map(whole),
+    rope: list(v.rope).filter(positive).map(whole),
+    runs: list(v.runs).map(readRun).filter((r) => r !== null),
+  });
 }
 
 function readTemplate(v: unknown): Template | null {
@@ -118,6 +157,8 @@ export function parseBackup(text: string): Backup {
     exercises: list(raw.exercises).map(readExercise).filter(not),
     workouts: list(raw.workouts).map(readWorkout).filter(not),
     bodyweights: list(raw.bodyweights).map(readBodyWeight).filter(not),
+    // Un seul journal par jour : en cas de doublon, le dernier lu l'emporte.
+    days: [...new Map(list(raw.days).map(readDay).filter(not).map((d) => [d.date, d])).values()],
     templates: list(raw.templates).map(readTemplate).filter(not),
     settings: readSettings(raw.settings),
   };

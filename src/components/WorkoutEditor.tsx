@@ -2,6 +2,7 @@
 // Sert à la séance en cours (`live`) comme à la modification d'une séance passée.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { beep, buzz, primeAudio } from '../lib/alert';
+import { feelLabel, feelLevel, FEELS } from '../lib/feel';
 import {
   cx,
   describeSet,
@@ -21,13 +22,13 @@ import { nextTarget } from '../lib/insights';
 import { formatOf, kindOf } from '../lib/kind';
 import { navigate, useSheet } from '../lib/router';
 import { type ExerciseHistory, historyIndex, liveFlags, prLabel, type PRKind } from '../lib/stats';
-import { getState, setExerciseRest, startRest, stopRest, useStore } from '../lib/store';
+import { getState, startRest, stopRest, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
-import type { Exercise, ID, Workout, WorkoutExercise, WorkoutSet } from '../lib/types';
-import { addSet, moveEntry, patchSet, removeEntry, removeSet, timerResult } from '../lib/workout';
-import { KindRow, NoteSheet } from './ExerciseOptions';
+import type { Exercise, Feel, ID, Workout, WorkoutExercise, WorkoutSet } from '../lib/types';
+import { addSet, insertSet, moveEntry, patchSet, removeEntry, removeSet, timerResult } from '../lib/workout';
+import { KindRow, NoteSheet, RestRow } from './ExerciseOptions';
 import { Icon } from './Icon';
-import { DurationField, IconButton, NumberField, Sheet, SheetAction, Stepper } from './ui';
+import { DurationField, IconButton, LevelPicker, NumberField, Sheet, SheetAction } from './ui';
 
 interface Handlers {
   patch: (entryId: ID, setId: ID, patch: Partial<WorkoutSet>) => void;
@@ -38,6 +39,8 @@ interface Handlers {
   /** Arrête le chrono et note la durée, sans valider la série (cardio : la distance reste à saisir). */
   stopTimer: (entryId: ID, setId: ID) => void;
   add: (entryId: ID) => void;
+  /** Supprime une série ; un message propose d'annuler. */
+  remove: (entryId: ID, setId: ID) => void;
   entryMenu: (entryId: ID) => void;
   setMenu: (entryId: ID, setId: ID) => void;
   note: (entryId: ID) => void;
@@ -96,6 +99,7 @@ function SetRow({
   set,
   index,
   prev,
+  prevFeel,
   pr,
   live,
   assist,
@@ -107,6 +111,8 @@ function SetRow({
   index: number;
   /** Repère affiché quand il n'y a pas de chrono : la série de la dernière fois, ou la vitesse en cardio. */
   prev: string | null;
+  /** Ressenti noté sur la série de la dernière fois. */
+  prevFeel: Feel | null;
   pr: string | undefined;
   live: boolean;
   /** La charge saisie est une aide : affichée en positif, enregistrée en négatif. */
@@ -119,6 +125,8 @@ function SetRow({
   const repsRef = useRef<HTMLInputElement>(null);
   const distanceRef = useRef<HTMLInputElement>(null);
   const { timed, unit } = format;
+  // Le ressenti ne s'affiche que sur une série faite.
+  const feel = set.done || !live ? set.feel : undefined;
   const toggle = () => {
     if (!handlers.toggle(entryId, set.id)) {
       repsRef.current?.focus();
@@ -140,15 +148,22 @@ function SetRow({
       <button
         className={cx('set-num', pr && 'is-pr')}
         onClick={() => handlers.setMenu(entryId, set.id)}
-        aria-label={`Série ${index + 1}${pr ? `, ${pr}` : ''} : options`}
+        aria-label={`Série ${index + 1}${pr ? `, ${pr}` : ''}${feel ? `, ressenti ${feelLabel(feel).toLowerCase()}` : ''} : options`}
       >
         {pr ? <Icon name="trophy" size={16} /> : index + 1}
+        {feel && <span className={`set-feel is-${feelLevel(feel)}`} />}
       </button>
       {live &&
         (timed && !set.done ? (
           <SetTimer set={set} index={index} onStart={() => handlers.startTimer(entryId, set.id)} onStop={stop} />
         ) : (
-          <div className="set-prev">{prev ?? '—'}</div>
+          <div
+            className="set-prev"
+            title={prevFeel ? `${feelLabel(prevFeel)} la dernière fois` : undefined}
+          >
+            {prevFeel && <span className={`feel-dot is-${feelLevel(prevFeel)}`} />}
+            {prev ?? '—'}
+          </div>
         ))}
       {unit ? (
         <>
@@ -268,7 +283,10 @@ const ExerciseCard = memo(function ExerciseCard({
           {target && (
             <p className="ex-target">
               <Icon name="target" size={16} />
-              Objectif : {target.text}
+              <span>
+                Objectif : {target.text}
+                {target.why && <small> · {target.why}</small>}
+              </span>
             </p>
           )}
         </div>
@@ -308,6 +326,7 @@ const ExerciseCard = memo(function ExerciseCard({
             set={set}
             index={i}
             prev={prev}
+            prevFeel={!unit && p ? p.feel : null}
             pr={pr && prLabel(pr, set.weight ?? 0, format)}
             live={live}
             assist={assist}
@@ -316,10 +335,22 @@ const ExerciseCard = memo(function ExerciseCard({
           />
         );
       })}
-      <button className="ex-add-set" onClick={() => handlers.add(entry.id)}>
-        <Icon name="plus" size={18} />
-        Ajouter une série
-      </button>
+      <div className="ex-foot">
+        <button className="ex-add-set" onClick={() => handlers.add(entry.id)}>
+          <Icon name="plus" size={18} />
+          Ajouter une série
+        </button>
+        {entry.sets.length > 1 && (
+          <button
+            className="ex-add-set"
+            onClick={() => handlers.remove(entry.id, entry.sets[entry.sets.length - 1].id)}
+            aria-label={`Retirer la dernière série (série ${entry.sets.length})`}
+          >
+            <Icon name="minus" size={18} />
+            Retirer la dernière
+          </button>
+        )}
+      </div>
     </article>
   );
 });
@@ -336,7 +367,6 @@ export function WorkoutEditor({
 }) {
   const exercises = useStore((s) => s.exercises);
   const workouts = useStore((s) => s.workouts);
-  const defaultRest = useStore((s) => s.settings.restSeconds);
   const index = historyIndex(workouts);
   const byId = useMemo(() => new Map(exercises.map((e) => [e.id, e])), [exercises]);
 
@@ -345,6 +375,14 @@ export function WorkoutEditor({
   const setSheet = useSheet();
   const noteSheet = useSheet();
   const [target, setTarget] = useState<{ entryId: ID; setId?: ID } | null>(null);
+  // Faux une fois l'écran quitté : l'annulation d'une suppression n'a alors plus d'objet.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
 
   const handlers = useMemo<Handlers>(
     () => ({
@@ -358,7 +396,7 @@ export function WorkoutEditor({
         const set = entry?.sets.find((s) => s.id === setId);
         if (!entry || !set) return true;
         if (set.done) {
-          onChange(patchSet(workout, entryId, setId, { done: false, doneAt: undefined }));
+          onChange(patchSet(workout, entryId, setId, { done: false, doneAt: undefined, feel: undefined }));
           return true;
         }
 
@@ -386,7 +424,7 @@ export function WorkoutEditor({
           const at = entry.sets.findIndex((s) => s.id === setId);
           const more = entry.sets.slice(at + 1).some((s) => !s.done);
           if (!format.unit || more) {
-            startRest(exercise?.restSeconds ?? state.settings.restSeconds, exercise?.name ?? '');
+            startRest(exercise?.restSeconds ?? state.settings.restSeconds, exercise?.name ?? '', { entryId, setId });
           }
           const hist = historyIndex(state.workouts).get(entry.exerciseId);
           const pr = updated && liveFlags(updated, hist).get(setId);
@@ -418,6 +456,22 @@ export function WorkoutEditor({
       add: (entryId) => {
         const { workout, onChange } = latest.current;
         onChange(addSet(workout, entryId));
+      },
+      remove: (entryId, setId) => {
+        const { workout, onChange } = latest.current;
+        const sets = workout.exercises.find((e) => e.id === entryId)?.sets ?? [];
+        const at = sets.findIndex((s) => s.id === setId);
+        if (at < 0) return;
+        const removed = sets[at];
+        onChange(removeSet(workout, entryId, setId));
+        toast(`Série ${at + 1} supprimée`, 'info', {
+          label: 'Annuler',
+          run: () => {
+            if (!mounted.current) return;
+            const now = latest.current;
+            now.onChange(insertSet(now.workout, entryId, removed, at));
+          },
+        });
       },
       entryMenu: (entryId) => {
         setTarget({ entryId });
@@ -451,7 +505,8 @@ export function WorkoutEditor({
   const targetSet = targetSetIndex >= 0 ? targetEntry?.sets[targetSetIndex] : undefined;
   const targetPr =
     live && targetEntry && targetSet ? liveFlags(targetEntry, index.get(targetEntry.exerciseId)).get(targetSet.id) : undefined;
-  const targetRest = targetExercise?.restSeconds ?? defaultRest;
+  // Le ressenti se note sur une série faite, hors cardio.
+  const canRate = !!targetSet && !targetFormat.unit && (targetSet.done || !live) && !!targetSet.reps;
 
   return (
     <>
@@ -484,23 +539,7 @@ export function WorkoutEditor({
               </SheetAction>
             </>
           )}
-          {live && targetExercise && (
-            <div className="row">
-              <span className="row-text">
-                <strong>Temps de récup</strong>
-                <small>
-                  {targetExercise.restSeconds === undefined ? 'Réglage par défaut' : 'Propre à cet exercice'}
-                </small>
-              </span>
-              <Stepper
-                display={fmtClock(targetRest)}
-                onMinus={() => setExerciseRest(targetExercise.id, Math.max(15, targetRest - 15))}
-                onPlus={() => setExerciseRest(targetExercise.id, Math.min(600, targetRest + 15))}
-                minusLabel="Réduire la récup de 15 secondes"
-                plusLabel="Allonger la récup de 15 secondes"
-              />
-            </div>
-          )}
+          {live && targetExercise && <RestRow exercise={targetExercise} />}
           {targetExercise && <KindRow exercise={targetExercise} />}
           <SheetAction
             icon="arrowUp"
@@ -546,11 +585,23 @@ export function WorkoutEditor({
               {targetPr && ` — ${prLabel(targetPr, targetSet.weight ?? 0, targetFormat)}`}
             </p>
           )}
+          {target?.setId && targetSet && canRate && (
+            <div className="feel-box">
+              <h3>Ressenti</h3>
+              <LevelPicker
+                label="Ressenti de la série"
+                options={FEELS}
+                value={targetSet.feel}
+                onChange={(feel) => apply((w) => patchSet(w, target.entryId, target.setId!, { feel }))}
+              />
+              <p>Facile : l'objectif de la prochaine fois sera de monter la charge. Difficile : de rester à la même.</p>
+            </div>
+          )}
           <SheetAction
             icon="trash"
             danger
             onClick={() => {
-              if (target?.setId) apply((w) => removeSet(w, target.entryId, target.setId!));
+              if (target?.setId) handlers.remove(target.entryId, target.setId);
               setSheet.close();
             }}
           >
