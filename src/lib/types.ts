@@ -91,8 +91,8 @@ export interface BodyWeight {
 /** Qualité d'un repas : propre, moyen, ou écart (« cheat meal »). */
 export type MealRating = 'clean' | 'medium' | 'cheat';
 
-/** Palier de pas atteint dans la journée, en milliers : 5K, 10K, 15K, 20K et plus. */
-export type StepsLevel = 5 | 10 | 15 | 20;
+/** Palier de pas atteint dans la journée, en milliers : 0 pour moins de 5K, puis 5K, 10K, 15K, 20K et plus. */
+export type StepsLevel = 0 | 5 | 10 | 15 | 20;
 
 /** Une sortie de course à pied. */
 export interface RunEntry {
@@ -109,8 +109,12 @@ export interface DayLog {
   date: string;
   lunch?: MealRating;
   dinner?: MealRating;
-  /** Absent : aucun palier coché (moins de 5 000 pas). */
+  /** Absent : pas non notés. `0` : moins de 5 000 pas. */
   steps?: StepsLevel;
+  /** Contexte de la journée : « Malade », « Voyage »… */
+  tags?: string[];
+  /** Note libre du jour. */
+  note?: string;
   /** Pompes : répétitions de chaque série. */
   pushups?: number[];
   /** Corde à sauter : durée de chaque passage, en secondes. */
@@ -136,6 +140,8 @@ export interface Settings {
   lastExportAt: number | null;
   /** Le rappel de sauvegarde reste masqué jusqu'à cette date. */
   backupSnoozedUntil: number | null;
+  /** Poids visé, en kg. `null` : pas d'objectif. */
+  goalWeight: number | null;
 }
 
 export interface RestTimer {

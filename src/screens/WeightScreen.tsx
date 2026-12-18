@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { type ChartPoint, LineChart } from '../components/LineChart';
 import { ConfirmSheet, Empty, IconButton, Kg, NumberField, Screen, Segmented, Tile, TopBar } from '../components/ui';
-import { capitalize, fmtDateWeekday, fmtKg, fmtNum, fromIso, isoDate, plural } from '../lib/format';
+import { capitalize, fmtDateWeekday, fmtDelta, fmtKg, fmtNum, fromIso, isoDate, plural } from '../lib/format';
 import { useSheet } from '../lib/router';
 import { deleteBodyWeight, setBodyWeight, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
@@ -16,13 +16,6 @@ const RANGES: { value: Range; label: string; months: number | null }[] = [
   { value: '1a', label: '1 an', months: 12 },
   { value: 'tout', label: 'Tout', months: null },
 ];
-
-/** Écart signé : "+0,8 kg", "−1,2 kg", "=". */
-function fmtDelta(delta: number): string {
-  const rounded = Math.round(delta * 10) / 10;
-  if (rounded === 0) return '=';
-  return `${rounded > 0 ? '+' : '−'}${fmtNum(Math.abs(rounded), 1)} kg`;
-}
 
 export function WeightScreen() {
   const entries = useStore((s) => s.bodyweights);

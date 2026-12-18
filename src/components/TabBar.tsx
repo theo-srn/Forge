@@ -4,7 +4,7 @@ import { navigate } from '../lib/router';
 import { useStore } from '../lib/store';
 import { Icon, type IconName } from './Icon';
 
-export type TabKey = 'seance' | 'historique' | 'exercices' | 'poids' | 'journal';
+export type TabKey = 'seance' | 'historique' | 'exercices' | 'poids' | 'journal' | 'analyse';
 
 const TABS: { key: TabKey; label: string; icon: IconName; path: string }[] = [
   { key: 'seance', label: 'Séance', icon: 'dumbbell', path: '/' },
@@ -12,6 +12,7 @@ const TABS: { key: TabKey; label: string; icon: IconName; path: string }[] = [
   { key: 'exercices', label: 'Exercices', icon: 'list', path: '/exercices' },
   { key: 'poids', label: 'Poids', icon: 'scale', path: '/poids' },
   { key: 'journal', label: 'Journal', icon: 'calendar', path: '/journal' },
+  { key: 'analyse', label: 'Analyse', icon: 'chart', path: '/analyse' },
 ];
 
 /** Pendant une séance, l'onglet « Séance » affiche le chrono en direct. */

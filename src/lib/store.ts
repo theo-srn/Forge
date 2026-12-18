@@ -33,6 +33,7 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
   lastExportAt: null,
   backupSnoozedUntil: null,
+  goalWeight: null,
 };
 
 let state: AppState = {

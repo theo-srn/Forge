@@ -2,10 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { backupReminder, parseBackup } from './backup';
 import { builtinId, CATALOG, groupExercises, groupOf, isBuiltin, missingBuiltins, withBuiltins } from './catalog';
 import {
+  daysBetween,
+  firstWeek,
+  goalStatus,
+  mondayOf,
+  smoothWeights,
+  strengthRatios,
+  tagCounts,
+  weekReview,
+  weightAt,
+  weightPace,
+} from './analysis';
+import {
   addDays,
   cardioFormat,
   describeSet,
   fmtClock,
+  fmtDelta,
   fmtDistance,
   fmtDuration,
   fmtDurationInput,
@@ -14,6 +27,7 @@ import {
   fmtSeconds,
   fmtSigned,
   fmtSpeed,
+  fromIso,
   norm,
   parseDuration,
   parseNum,
@@ -36,8 +50,11 @@ import {
 } from './insights';
 import {
   cleanDay,
+  cleanTag,
+  cleanTags,
   dayMarks,
   describeDay,
+  describeSteps,
   hasActivity,
   mealStreaks,
   monthCells,
@@ -45,13 +62,15 @@ import {
   runTotals,
   stepsLevel,
   stepStreaks,
+  tagChoices,
+  TAG_PRESETS,
 } from './journal';
 import { formatOf, guessKind, guessUnit, kindOf } from './kind';
 import { guessMuscles, musclesOf } from './muscles';
 import { recentExercises, searchExercises } from './search';
 import { epley, historyIndex, liveFlags, prLabel, summarize, workoutFlags } from './stats';
 import { decodeMirror, encodeMirror, looksEmpty, mirrorWeight } from './mirror';
-import type { AppState, DayLog, Exercise, ExerciseKind, Feel, Workout, WorkoutSet } from './types';
+import type { AppState, BodyWeight, DayLog, Exercise, ExerciseKind, Feel, Workout, WorkoutSet } from './types';
 import {
   addSet,
   buildEntry,
@@ -696,6 +715,8 @@ describe('sauvegarde', () => {
       lunch: 'clean',
       dinner: 'pizza',
       steps: 10,
+      tags: ['  malade ', 'Malade', 42, 'Voyage'],
+      note: '  Lisbonne,   jour 2 ',
       pushups: [25, 25.4, -3, 'x'],
       rope: [300],
       runs: [{ seconds: 1920, km: 5.2 }, { seconds: 600 }, { km: 3 }],
@@ -705,7 +726,7 @@ describe('sauvegarde', () => {
         app: 'forge',
         version: 1,
         workouts: [workout(1, 'a', [felt(60, 8, 'easy'), { ...set(60, 8), feel: 'bof' as Feel }])],
-        days: [day, { date: '2026-12-11', steps: 7 }, { date: 'demain', lunch: 'clean' }],
+        days: [day, { date: '2026-12-11', steps: 7 }, { date: 'demain', lunch: 'clean' }, { date: '2026-12-12', steps: 0 }],
       }),
     );
     const sets = backup.workouts[0].exercises[0].sets;
@@ -718,10 +739,14 @@ describe('sauvegarde', () => {
         date: '2026-12-10',
         lunch: 'clean',
         steps: 10,
+        tags: ['Malade', 'Voyage'],
+        note: 'Lisbonne, jour 2',
         pushups: [25, 25],
         rope: [300],
         runs: [{ seconds: 1920, km: 5.2 }, { seconds: 600 }],
       },
+      // « Moins de 5K » est un palier comme un autre : le zéro se conserve.
+      { id: '2026-12-12', date: '2026-12-12', steps: 0 },
     ]);
 
     // Un seul journal par jour : le dernier lu l'emporte.
@@ -919,6 +944,7 @@ describe('copie de secours', () => {
       theme: 'dark',
       lastExportAt: null,
       backupSnoozedUntil: null,
+      goalWeight: null,
     },
     rest: null,
   });
@@ -979,39 +1005,65 @@ describe('journal', () => {
     expect(cleanDay({ ...log('2026-12-10', { pushups: [25] }), id: 'autre' })?.id).toBe('2026-12-10');
   });
 
-  it('colore les pas : vert dès 10K, orange à 5K, rouge si rien n’est coché un jour qui compte', () => {
-    expect(stepsLevel(20, true)).toBe('good');
-    expect(stepsLevel(10, false)).toBe('good');
-    expect(stepsLevel(5, true)).toBe('mid');
-    expect(stepsLevel(undefined, true)).toBe('bad');
-    expect(stepsLevel(undefined, false)).toBeNull();
+  it('colore les pas : vert dès 10K, orange à 5K, rouge en dessous, rien si rien n’est coché', () => {
+    expect(stepsLevel(20)).toBe('good');
+    expect(stepsLevel(10)).toBe('good');
+    expect(stepsLevel(5)).toBe('mid');
+    expect(stepsLevel(0)).toBe('bad');
+    expect(stepsLevel(undefined)).toBeNull();
   });
 
-  it('ne juge les pas non cochés qu’entre le premier jour noté et la veille', () => {
-    const today = '2026-12-11';
-    const first = '2026-12-08';
-    const marks = (date: string, day?: DayLog) => dayMarks(day, date, first, today);
-    expect(marks('2026-12-07').steps).toBeNull();
-    expect(marks('2026-12-09')).toEqual({ lunch: null, dinner: null, steps: 'bad' });
-    expect(marks('2026-12-11').steps).toBeNull();
-    expect(marks('2026-12-11', log(today, { steps: 5, lunch: 'medium', dinner: 'cheat' }))).toEqual({
+  it('garde « moins de 5K » comme une journée notée, et laisse sans couleur ce qui ne l’est pas', () => {
+    expect(cleanDay(log('2026-12-10', { steps: 0 }))).toEqual(log('2026-12-10', { steps: 0 }));
+    expect(dayMarks(log('2026-12-10', { steps: 0 }))).toEqual({ lunch: null, dinner: null, steps: 'bad' });
+    expect(dayMarks(log('2026-12-10', { steps: 5, lunch: 'medium', dinner: 'cheat' }))).toEqual({
       lunch: 'mid',
       dinner: 'bad',
       steps: 'mid',
     });
-    // Journal vide : aucun jour n'est jugé.
-    expect(dayMarks(undefined, '2026-12-09', null, today).steps).toBeNull();
+    // Un jour sans palier n'est plus compté comme raté.
+    expect(dayMarks(log('2026-12-10', { lunch: 'clean' })).steps).toBeNull();
+    expect(dayMarks(undefined)).toEqual({ lunch: null, dinner: null, steps: null });
   });
 
   it('décrit un jour en clair', () => {
-    const day = log('2026-12-09', { lunch: 'clean', steps: 15 });
-    expect(describeDay(day, dayMarks(day, day.date, day.date, '2026-12-11'))).toBe('midi propre, soir non noté, 15K pas');
-    expect(describeDay(undefined, { lunch: null, dinner: null, steps: 'bad' })).toBe(
-      'midi non noté, soir non noté, moins de 5K pas',
+    expect(describeDay(log('2026-12-09', { lunch: 'clean', steps: 15 }))).toBe('midi propre, soir non noté, 15K pas');
+    expect(describeDay(log('2026-12-09', { steps: 0 }))).toBe('midi non noté, soir non noté, moins de 5K pas');
+    expect(describeDay(undefined)).toBe('midi non noté, soir non noté, pas non notés');
+    expect(describeSteps(20)).toBe('20K+ pas');
+  });
+
+  it('nettoie les tags et la note du jour', () => {
+    expect(cleanTag('  mauvaise   nuit ')).toBe('Mauvaise nuit');
+    expect(cleanTag('   ')).toBe('');
+    expect(cleanTag('x'.repeat(40))).toHaveLength(24);
+    // Sans doublon, ni à la casse ni aux accents près ; le premier écrit l'emporte.
+    expect(cleanTags(['Déplacement', 'deplacement', '', 'Voyage'])).toEqual(['Déplacement', 'Voyage']);
+    expect(cleanTags(Array.from({ length: 12 }, (_, i) => `Tag ${i}`))).toHaveLength(8);
+    expect(cleanDay(log('2026-12-10', { tags: [' malade '], note: '  grippe  ' }))).toEqual(
+      log('2026-12-10', { tags: ['Malade'], note: 'grippe' }),
     );
-    expect(describeDay(undefined, { lunch: null, dinner: null, steps: null })).toBe(
-      'midi non noté, soir non noté, pas non notés',
-    );
+    // Un jour dont il ne reste qu'un tag vide ou une note blanche n'est pas conservé.
+    expect(cleanDay(log('2026-12-10', { tags: [' '], note: '   ' }))).toBeNull();
+  });
+
+  it('propose les tags de la veille d’abord, puis les plus utilisés, puis ceux d’office', () => {
+    const days = [
+      log('2026-12-01', { tags: ['Séminaire'] }),
+      log('2026-12-05', { tags: ['Voyage', 'Alcool'] }),
+      log('2026-12-06', { tags: ['Voyage'] }),
+      log('2026-12-09', { tags: ['Malade'] }),
+      // Le jour affiché : ce qui y est coché ne change pas l'ordre.
+      log('2026-12-10', { tags: ['Alcool', 'Nouveau'] }),
+    ];
+    const choices = tagChoices(days, '2026-12-10');
+    expect(choices.slice(0, 4)).toEqual(['Malade', 'Voyage', 'Alcool', 'Séminaire']);
+    expect(choices[choices.length - 1]).toBe('Nouveau');
+    // Chaque tag une seule fois, et tous ceux d'office y sont.
+    expect(new Set(choices.map(norm)).size).toBe(choices.length);
+    expect(TAG_PRESETS.every((t) => choices.includes(t))).toBe(true);
+    expect(tagChoices(days, '2026-12-10')).toEqual(tagChoices([...days.slice(0, 4), log('2026-12-10', { tags: ['Nouveau'] })], '2026-12-10'));
+    expect(tagChoices([], '2026-12-10')).toEqual(TAG_PRESETS);
   });
 
   it('compte séparément les repas propres et les jours à 10K pas d’affilée', () => {
@@ -1265,5 +1317,146 @@ describe('repos par groupe musculaire', () => {
     expect(recovery(now - 10 * 3_600_000, now)).toEqual({ ready: false, text: '38 h' });
     expect(recovery(now - 47.5 * 3_600_000, now)).toEqual({ ready: false, text: '1 h' });
     expect(recovery(now - 3 * DAY, now)).toEqual({ ready: true, text: '3 j' });
+  });
+});
+
+describe('analyse', () => {
+  const log = (date: string, more: Partial<DayLog> = {}): DayLog => ({ id: date, date, ...more });
+  const weigh = (date: string, weight: number): BodyWeight => ({ id: date, date, weight });
+  /** Séance d'un exercice à une date donnée (à midi, heure locale). */
+  const on = (date: string, exerciseId: string, sets: WorkoutSet[], name = ''): Workout => ({
+    id: `w-${date}-${exerciseId}`,
+    name,
+    startedAt: fromIso(date).getTime(),
+    endedAt: fromIso(date).getTime() + 3_600_000,
+    exercises: [{ id: `e-${date}-${exerciseId}`, exerciseId, sets }],
+  });
+
+  it('retrouve le lundi d’une semaine et compte les jours entre deux dates', () => {
+    // Le 14 décembre 2026 est un lundi.
+    expect(mondayOf('2026-12-14')).toBe('2026-12-14');
+    expect(mondayOf('2026-12-18')).toBe('2026-12-14');
+    expect(mondayOf('2026-12-20')).toBe('2026-12-14');
+    expect(mondayOf('2027-01-01')).toBe('2026-12-28');
+    expect(daysBetween('2026-12-28', '2027-01-03')).toBe(6);
+    expect(daysBetween('2026-12-18', '2026-12-14')).toBe(-4);
+  });
+
+  it('fait le bilan d’une semaine : séances, repas, pas, poids moyen, activités et tags', () => {
+    const logs = {
+      days: [
+        log('2026-12-13', { lunch: 'clean', dinner: 'clean', steps: 10 }),
+        log('2026-12-14', { lunch: 'clean', dinner: 'clean', steps: 10, pushups: [25, 25], tags: ['Malade'] }),
+        log('2026-12-15', { lunch: 'clean', dinner: 'medium', steps: 15, rope: [300], tags: ['Malade', 'Voyage'] }),
+        log('2026-12-16', { lunch: 'clean', dinner: 'clean', steps: 0, runs: [{ seconds: 1800, km: 5 }, { seconds: 600 }] }),
+      ],
+      workouts: [on('2026-12-13', 'a', [set(60, 8)]), on('2026-12-14', 'a', [set(60, 8)]), on('2026-12-17', 'a', [set(60, 8)])],
+      bodyweights: [weigh('2026-12-12', 82), weigh('2026-12-14', 81), weigh('2026-12-17', 80)],
+    };
+    const week = weekReview(logs, '2026-12-14', '2026-12-18');
+    expect(week).toMatchObject({
+      from: '2026-12-14',
+      to: '2026-12-20',
+      elapsed: 5,
+      sessions: 2,
+      cleanDays: 2,
+      stepDays: 2,
+      weight: 80.5,
+      weighIns: 2,
+      pushups: 50,
+      ropeSeconds: 300,
+      runSeconds: 2400,
+      runKm: 5,
+    });
+    expect(week.tags).toEqual([
+      { tag: 'Malade', days: 2 },
+      { tag: 'Voyage', days: 1 },
+    ]);
+    // Une semaine passée est entière ; une semaine sans rien reste lisible.
+    const before = weekReview(logs, '2026-12-07', '2026-12-18');
+    expect(before).toMatchObject({ elapsed: 7, sessions: 1, cleanDays: 1, stepDays: 1, weight: 82, weighIns: 1 });
+    expect(weekReview(logs, '2026-11-30', '2026-12-18')).toMatchObject({ sessions: 0, weight: null, tags: [] });
+    expect(firstWeek(logs)).toBe('2026-12-07');
+    expect(firstWeek({ days: [], workouts: [], bodyweights: [] })).toBeNull();
+    expect(tagCounts([])).toEqual([]);
+  });
+
+  it('lisse le poids sur les 7 derniers jours', () => {
+    const entries = [weigh('2026-12-01', 82), weigh('2026-12-03', 81), weigh('2026-12-07', 80), weigh('2026-12-08', 79)];
+    const smooth = smoothWeights(entries).map((p) => p.weight);
+    expect(smooth[0]).toBe(82);
+    expect(smooth[1]).toBe(81.5);
+    expect(smooth[2]).toBe(81);
+    // Le 8, la pesée du 1er est sortie de la fenêtre.
+    expect(smooth[3]).toBe(80);
+    expect(smoothWeights([])).toEqual([]);
+  });
+
+  it('mesure le rythme en kilos par semaine sur les pesées récentes', () => {
+    // Une baisse régulière de 100 g par jour : −0,7 kg par semaine.
+    const steady = Array.from({ length: 15 }, (_, i) => weigh(addDays('2026-12-01', i), 82 - i * 0.1));
+    const pace = weightPace(steady, '2026-12-15')!;
+    expect(pace.perWeek).toBeCloseTo(-0.7, 5);
+    expect(pace.spanDays).toBe(14);
+    expect(pace.current).toBeCloseTo(80.9, 5);
+    // Trop peu de pesées, ou trop rapprochées : un poids lissé, mais pas de rythme.
+    expect(weightPace(steady.slice(0, 2), '2026-12-02')).toMatchObject({ current: 81.95, perWeek: null });
+    expect(weightPace(steady.slice(0, 5), '2026-12-05')!.perWeek).toBeNull();
+    // Dernière pesée trop ancienne : le rythme n'est plus d'actualité.
+    expect(weightPace(steady, '2027-01-15')!.perWeek).toBeNull();
+    expect(weightPace([], '2026-12-15')).toBeNull();
+    expect(fmtDelta(-0.7, 2)).toBe('−0,7 kg');
+    expect(fmtDelta(0.04)).toBe('=');
+    expect(fmtDelta(0.84)).toBe('+0,8 kg');
+  });
+
+  it('estime la date de l’objectif, ou dit pourquoi elle ne peut pas l’être', () => {
+    const steady = Array.from({ length: 15 }, (_, i) => weigh(addDays('2026-12-01', i), 82 - i * 0.1));
+    const today = '2026-12-15';
+    const pace = weightPace(steady, today)!;
+    // De 80,9 à 78 kg à −0,7 kg par semaine : un peu plus de 4 semaines.
+    const eta = goalStatus(steady, pace, 78, today);
+    expect(eta.kind).toBe('eta');
+    expect(eta).toMatchObject({ date: '2027-01-13' });
+    expect(goalStatus(steady, pace, 81, today)).toEqual({ kind: 'reached' });
+    // Viser plus lourd que le départ alors que le poids baisse : on s'en éloigne.
+    expect(goalStatus(steady, pace, 90, today)).toEqual({ kind: 'away' });
+    expect(goalStatus(steady, { ...pace, perWeek: -0.01 }, 78, today)).toEqual({ kind: 'slow' });
+    expect(goalStatus(steady, { ...pace, perWeek: null }, 78, today)).toEqual({ kind: 'unknown' });
+    expect(goalStatus([], null, 78, today)).toEqual({ kind: 'unknown' });
+  });
+
+  it('rapporte le 1RM estimé au poids du corps du moment', () => {
+    const weights = [weigh('2026-12-05', 80), weigh('2026-12-12', 78)];
+    expect(weightAt(weights, '2026-12-01')).toBe(80);
+    expect(weightAt(weights, '2026-12-05')).toBe(80);
+    expect(weightAt(weights, '2026-12-11')).toBe(80);
+    expect(weightAt(weights, '2026-12-20')).toBe(78);
+    expect(weightAt([], '2026-12-20')).toBeNull();
+
+    const exercises: Exercise[] = [
+      { id: 'dc', name: 'Développé couché', createdAt: 0 },
+      { id: 'sq', name: 'Squat', createdAt: 0 },
+      { id: 'tr', name: 'Tractions', createdAt: 0 },
+      { id: 'ta', name: 'Tractions assistées', createdAt: 0, kind: 'assisted' },
+      { id: 'ga', name: 'Gainage', createdAt: 0 },
+    ];
+    const workouts = [
+      on('2026-12-06', 'dc', [set(80, 1)]),
+      on('2026-12-07', 'sq', [set(100, 1)]),
+      on('2026-12-08', 'tr', [set(null, 10)]),
+      on('2026-12-09', 'ta', [set(-20, 8)]),
+      on('2026-12-10', 'ga', [set(null, 60)]),
+      on('2026-12-13', 'dc', [set(78, 1)]),
+    ];
+    const rows = strengthRatios(workouts, exercises, weights);
+    // Seuls les exercices avec une charge comptent ; le plus pratiqué vient d'abord.
+    expect(rows.map((r) => r.exerciseId)).toEqual(['dc', 'sq']);
+    expect(rows[0].points.map((p) => p.v)).toEqual([1, 1]);
+    expect(rows[0]).toMatchObject({ e1rm: 78, bodyweight: 78, ratio: 1 });
+    expect(rows[1].ratio).toBe(1.25);
+    expect(strengthRatios(workouts, exercises, weights, 1)).toHaveLength(1);
+    // Sans pesée, pas de rapport.
+    expect(strengthRatios(workouts, exercises, [])).toEqual([]);
   });
 });

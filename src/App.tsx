@@ -17,6 +17,7 @@ import {
   useStore,
 } from './lib/store';
 import type { ThemeSetting } from './lib/types';
+import { AnalysisScreen } from './screens/AnalysisScreen';
 import { ExerciseDetailScreen, ExercisesScreen } from './screens/ExercisesScreen';
 import { HistoryScreen, WorkoutDetailScreen } from './screens/HistoryScreen';
 import { JournalScreen } from './screens/JournalScreen';
@@ -189,7 +190,12 @@ export default function App() {
       break;
     case 'journal':
       tab = 'journal';
-      screen = <JournalScreen />;
+      // Avec une date (« Modifier » depuis l'analyse), le journal s'ouvre sur ce jour-là.
+      screen = <JournalScreen key={arg ?? 'jour'} initial={arg} />;
+      break;
+    case 'analyse':
+      tab = 'analyse';
+      screen = <AnalysisScreen />;
       break;
     case 'reglages':
       screen = <SettingsScreen />;

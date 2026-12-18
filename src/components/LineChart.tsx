@@ -1,5 +1,6 @@
 // Courbe d'évolution à une série, dessinée en SVG.
 // Balayer la courbe du doigt (ou flèches du clavier) affiche la valeur du point le plus proche.
+// Avec `raw`, la courbe est une moyenne : les mesures qu'elle résume restent visibles, en retrait.
 import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { fmtDate, fmtSigned } from '../lib/format';
 
@@ -35,12 +36,21 @@ export function niceTicks(min: number, max: number, target = 4): number[] {
 
 export function LineChart({
   points,
+  raw,
   formatValue,
+  formatRaw,
+  tickDigits = 1,
   ariaLabel,
 }: {
   /** Points triés par date croissante. */
   points: ChartPoint[];
+  /** Mesures brutes, une par point de la courbe et dans le même ordre. */
+  raw?: ChartPoint[];
   formatValue: (v: number) => string;
+  /** Texte de la mesure brute dans l'étiquette du point sélectionné. */
+  formatRaw?: (v: number) => string;
+  /** Décimales des graduations : 2 pour un rapport proche de 1. */
+  tickDigits?: number;
   ariaLabel: string;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -58,11 +68,17 @@ export function LineChart({
 
   useEffect(() => setSelected(null), [points]);
 
+  const last = points.length - 1;
+  const endText = points.length ? formatValue(points[last].v) : '';
+  // Avec des mesures brutes, l'étiquette du dernier point se range à droite de la courbe :
+  // au-dessus ou en dessous, elle tomberait sur les mesures ou sur le trait.
+  const right = raw ? M.right + Math.ceil(endText.length * 7) + 4 : M.right;
+
   const geo = useMemo(() => {
     if (!width || !points.length) return null;
-    const plotW = Math.max(10, width - M.left - M.right);
+    const plotW = Math.max(10, width - M.left - right);
     const plotH = HEIGHT - M.top - M.bottom;
-    const values = points.map((p) => p.v);
+    const values = [...points, ...(raw ?? [])].map((p) => p.v);
     const ticks = niceTicks(Math.min(...values), Math.max(...values));
     const y0 = ticks[0];
     const y1 = ticks[ticks.length - 1];
@@ -75,8 +91,9 @@ export function LineChart({
     const bottom = M.top + plotH;
     const area =
       xy.length > 1 ? `${line} L${xy[xy.length - 1].x.toFixed(1)} ${bottom} L${xy[0].x.toFixed(1)} ${bottom} Z` : '';
-    return { plotW, plotH, ticks, xy, line, area, bottom, y };
-  }, [points, width]);
+    const rawXy = (raw ?? []).map((p) => ({ x: x(p.t), y: y(p.v) }));
+    return { plotW, plotH, ticks, xy, rawXy, line, area, bottom, y };
+  }, [points, raw, width, right]);
 
   const pick = (e: PointerEvent<SVGSVGElement>) => {
     if (!geo) return;
@@ -100,22 +117,26 @@ export function LineChart({
     }
   };
 
-  const last = points.length - 1;
-  const showAllMarkers = points.length <= MAX_MARKERS;
+  // Quand les mesures brutes sont dessinées, la courbe ne garde que son dernier point : deux nuées se confondraient.
+  const showAllMarkers = !raw && points.length <= MAX_MARKERS;
   const sel = selected !== null && geo ? { point: points[selected], pos: geo.xy[selected] } : null;
   const multiYear = points.length > 1 && new Date(points[0].t).getFullYear() !== new Date(points[last].t).getFullYear();
   const axisDate = (t: number) =>
     multiYear ? new Intl.DateTimeFormat('fr-FR', { month: 'short', year: '2-digit' }).format(t) : fmtDate(t);
 
   // Étiquette du dernier point : au-dessus si la courbe monte vers lui, en dessous sinon.
-  let endLabel: { x: number; y: number } | null = null;
+  let endLabel: { x: number; y: number; anchor: 'start' | 'end' } | null = null;
   if (geo && !sel) {
     const end = geo.xy[last];
-    const rising = last === 0 || points[last].v >= points[last - 1].v;
-    let ly = rising ? end.y - 10 : end.y + 18;
-    if (ly < 11) ly = end.y + 18;
-    if (ly > geo.bottom - 4) ly = end.y - 10;
-    endLabel = { x: end.x + 5, y: ly };
+    if (raw) {
+      endLabel = { x: end.x + 9, y: end.y + 4, anchor: 'start' };
+    } else {
+      const rising = last === 0 || points[last].v >= points[last - 1].v;
+      let ly = rising ? end.y - 10 : end.y + 18;
+      if (ly < 11) ly = end.y + 18;
+      if (ly > geo.bottom - 4) ly = end.y - 10;
+      endLabel = { x: end.x + 5, y: ly, anchor: 'end' };
+    }
   }
 
   return (
@@ -142,9 +163,9 @@ export function LineChart({
         >
           {geo.ticks.map((tick) => (
             <g key={tick}>
-              <line className="chart-grid" x1={M.left} x2={width - M.right} y1={geo.y(tick)} y2={geo.y(tick)} />
+              <line className="chart-grid" x1={M.left} x2={width - right} y1={geo.y(tick)} y2={geo.y(tick)} />
               <text className="chart-tick" x={M.left - 8} y={geo.y(tick)} dy="0.32em" textAnchor="end">
-                {fmtSigned(tick, 1)}
+                {fmtSigned(tick, tickDigits)}
               </text>
             </g>
           ))}
@@ -154,7 +175,7 @@ export function LineChart({
               <text className="chart-tick" x={M.left} y={HEIGHT - 6} textAnchor="start">
                 {axisDate(points[0].t)}
               </text>
-              <text className="chart-tick" x={width - M.right} y={HEIGHT - 6} textAnchor="end">
+              <text className="chart-tick" x={width - right} y={HEIGHT - 6} textAnchor="end">
                 {axisDate(points[last].t)}
               </text>
             </>
@@ -165,6 +186,9 @@ export function LineChart({
           )}
 
           {geo.area && <path className="chart-area" d={geo.area} />}
+          {geo.rawXy.map((p, i) => (
+            <circle key={i} className="chart-raw" cx={p.x} cy={p.y} r={i === selected ? 4 : 2.8} />
+          ))}
           {points.length > 1 && <path className="chart-line" d={geo.line} />}
 
           {sel && <line className="chart-cross" x1={sel.pos.x} x2={sel.pos.x} y1={M.top} y2={geo.bottom} />}
@@ -176,8 +200,8 @@ export function LineChart({
           )}
 
           {endLabel && (
-            <text className="chart-end" x={endLabel.x} y={endLabel.y} textAnchor="end">
-              {formatValue(points[last].v)}
+            <text className="chart-end" x={endLabel.x} y={endLabel.y} textAnchor={endLabel.anchor}>
+              {endText}
             </text>
           )}
         </svg>
@@ -190,6 +214,7 @@ export function LineChart({
           aria-live="polite"
         >
           <strong>{formatValue(sel.point.v)}</strong>
+          {raw && formatRaw && selected !== null && raw[selected] && <span>{formatRaw(raw[selected].v)}</span>}
           <span>{fmtDate(sel.point.t)}</span>
         </div>
       )}

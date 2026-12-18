@@ -1,7 +1,7 @@
 // Sauvegarde et restauration des données sous forme de fichier JSON.
 import { isFeel } from './feel';
 import { isoDate } from './format';
-import { cleanDay, isMeal, isSteps } from './journal';
+import { cleanDay, cleanNote, cleanTags, isMeal, isSteps } from './journal';
 import { isKind, isUnit } from './kind';
 import { isMuscleId } from './muscles';
 import type {
@@ -117,6 +117,8 @@ function readDay(v: unknown): DayLog | null {
     ...(isMeal(v.lunch) ? { lunch: v.lunch } : {}),
     ...(isMeal(v.dinner) ? { dinner: v.dinner } : {}),
     ...(isSteps(v.steps) ? { steps: v.steps } : {}),
+    tags: cleanTags(list(v.tags).filter(isStr)),
+    ...(isStr(v.note) ? { note: cleanNote(v.note) } : {}),
     pushups: list(v.pushups).filter(positive).map(whole),
     rope: list(v.rope).filter(positive).map(whole),
     runs: list(v.runs).map(readRun).filter((r) => r !== null),
@@ -136,6 +138,7 @@ function readSettings(v: unknown): Partial<Settings> {
   if (typeof v.vibrate === 'boolean') out.vibrate = v.vibrate;
   if (typeof v.keepAwake === 'boolean') out.keepAwake = v.keepAwake;
   if (v.theme === 'dark' || v.theme === 'light' || v.theme === 'auto') out.theme = v.theme;
+  if (isNum(v.goalWeight) && v.goalWeight >= 20 && v.goalWeight <= 400) out.goalWeight = v.goalWeight;
   return out;
 }
 

@@ -1,34 +1,19 @@
-// Onglet « Journal » : repas, pas et activités d'une journée, puis le calendrier du mois.
-// Tout s'enregistre au fil des touches, sans bouton de validation.
+// Onglet « Journal » : repas, pas, contexte et activités d'une journée.
+// Tout s'enregistre au fil des touches, sans bouton de validation. Le calendrier et les
+// statistiques sont dans l'onglet « Analyse ».
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
-import { DurationField, LevelPicker, NumberField, Screen, Tile, TopBar } from '../components/ui';
+import { DurationField, IconButton, LevelPicker, NumberField, Screen, TopBar } from '../components/ui';
+import { addDays, cx, daysAgo, fmtDateLong, fmtDuration, fmtEffort, fmtKg, fmtNum, fromIso, isoDate, norm, plural } from '../lib/format';
 import {
-  addDays,
-  cx,
-  daysAgo,
-  fmtDateLong,
-  fmtDateWeekday,
-  fmtDuration,
-  fmtEffort,
-  fmtKg,
-  fmtMonth,
-  fmtNum,
-  fromIso,
-  isoDate,
-  plural,
-} from '../lib/format';
-import {
-  dayMarks,
-  describeDay,
-  hasActivity,
+  cleanTag,
+  DAY_NOTE_MAX,
   MEALS,
-  mealStreaks,
-  monthCells,
-  monthSummary,
   runTotals,
   STEPS,
-  stepStreaks,
+  TAG_MAX,
+  tagChoices,
+  TAGS_PER_DAY,
   total,
 } from '../lib/journal';
 import { navigate } from '../lib/router';
@@ -36,8 +21,6 @@ import { summarize } from '../lib/stats';
 import { updateDay, useStore } from '../lib/store';
 import { toast } from '../lib/toast';
 import type { DayLog, RunEntry, Workout } from '../lib/types';
-
-const WEEKDAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 
 const fmtRun = (r: RunEntry) => (r.km ? `${fmtNum(r.km)} km · ${fmtEffort(r.seconds)}` : fmtEffort(r.seconds));
 
@@ -213,21 +196,112 @@ function Activities({ date, day }: { date: string; day: DayLog | undefined }) {
   );
 }
 
+// ---------- Contexte ----------
+
+/** Tags du jour (malade, voyage…) et note libre : de quoi relire plus tard ce qui s'est passé. */
+function Context({ date, day, days }: { date: string; day: DayLog | undefined; days: DayLog[] }) {
+  const tags = day?.tags ?? [];
+  const choices = useMemo(() => tagChoices(days, date), [days, date]);
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState('');
+  // Le texte en cours de frappe : la note enregistrée, elle, est débarrassée de ses espaces de fin.
+  const [note, setNote] = useState(day?.note ?? '');
+
+  const has = (tag: string) => tags.some((t) => norm(t) === norm(tag));
+  const full = tags.length >= TAGS_PER_DAY;
+  const toggle = (tag: string) =>
+    updateDay(date, { tags: has(tag) ? tags.filter((t) => norm(t) !== norm(tag)) : [...tags, tag] });
+  const fresh = cleanTag(draft);
+  const create = () => {
+    if (!fresh) return;
+    if (!has(fresh)) updateDay(date, { tags: [...tags, fresh] });
+    setDraft('');
+    setAdding(false);
+  };
+
+  return (
+    <section className="card j-card">
+      <h2 className="j-title">Contexte</h2>
+      <div className="tags" role="group" aria-label="Tags du jour">
+        {choices.map((tag) => {
+          const on = has(tag);
+          return (
+            <button key={tag} className={cx('tag', on && 'is-on')} aria-pressed={on} disabled={!on && full} onClick={() => toggle(tag)}>
+              {tag}
+            </button>
+          );
+        })}
+        {!adding && !full && (
+          <button className="tag tag-add" onClick={() => setAdding(true)}>
+            <Icon name="plus" size={14} />
+            Autre
+          </button>
+        )}
+      </div>
+      {adding && (
+        <form
+          className="act-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create();
+          }}
+        >
+          <input
+            className="text-input"
+            autoFocus
+            value={draft}
+            maxLength={TAG_MAX}
+            enterKeyHint="done"
+            autoComplete="off"
+            placeholder="Nouveau tag"
+            aria-label="Nouveau tag"
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+              if (!fresh) setAdding(false);
+            }}
+          />
+          <button type="submit" className="btn btn-sm act-add" disabled={!fresh}>
+            Ajouter
+          </button>
+        </form>
+      )}
+      <input
+        className="text-input"
+        value={note}
+        maxLength={DAY_NOTE_MAX}
+        enterKeyHint="done"
+        autoComplete="off"
+        placeholder="Note du jour : lieu, détail…"
+        aria-label="Note du jour"
+        onChange={(e) => {
+          setNote(e.target.value);
+          updateDay(date, { note: e.target.value });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+      />
+    </section>
+  );
+}
+
 // ---------- Écran ----------
 
-export function JournalScreen() {
+/** Date d'ouverture demandée par la route, si elle est valide et pas dans le futur. */
+function validDate(value: string | undefined, today: string): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value > today) return null;
+  return isoDate(fromIso(value)) === value ? value : null;
+}
+
+export function JournalScreen({ initial }: { initial?: string }) {
   const days = useStore((s) => s.days);
   const workouts = useStore((s) => s.workouts);
   const bodyweights = useStore((s) => s.bodyweights);
   const today = isoDate();
-  const [date, setDate] = useState(today);
-  const [view, setView] = useState(() => {
-    const now = new Date();
-    return { year: now.getFullYear(), month: now.getMonth() };
-  });
-  const top = useRef<HTMLDivElement>(null);
+  // Ouvert sur un jour précis depuis l'analyse : le bouton retour y ramène.
+  const asked = validDate(initial, today);
+  const [date, setDate] = useState(asked ?? today);
 
-  const byDate = useMemo(() => new Map(days.map((d) => [d.date, d])), [days]);
   const sessions = useMemo(() => {
     const out = new Map<string, Workout[]>();
     for (const w of workouts) {
@@ -237,37 +311,29 @@ export function JournalScreen() {
     return out;
   }, [workouts]);
 
-  const day = byDate.get(date);
-  const firstDate = days[0]?.date ?? null;
+  const day = days.find((d) => d.date === date);
   const ts = fromIso(date).getTime();
   const ago = daysAgo(ts);
   const daySessions = sessions.get(date) ?? [];
   const weighing = bodyweights.find((b) => b.date === date);
 
   const select = (next: string) => {
-    if (next > today) return;
-    setDate(next);
-    const d = fromIso(next);
-    setView({ year: d.getFullYear(), month: d.getMonth() });
+    if (next <= today) setDate(next);
   };
-
-  const meals = useMemo(() => mealStreaks(days, today), [days, today]);
-  const steps = useMemo(() => stepStreaks(days, today), [days, today]);
-  const cells = useMemo(() => monthCells(view.year, view.month), [view]);
-  const summary = useMemo(() => monthSummary(days, view.year, view.month), [days, view]);
-  const now = new Date();
-  const latestMonth = view.year === now.getFullYear() && view.month === now.getMonth();
-  const shiftMonth = (delta: number) => {
-    const d = new Date(view.year, view.month + delta, 1, 12);
-    setView({ year: d.getFullYear(), month: d.getMonth() });
-  };
-
-  const selectedMarks = dayMarks(day, date, firstDate, today);
-  const selectedSport = hasActivity(day) || daySessions.length > 0;
+  const openAnalysis = () => navigate('/analyse', { replace: true });
 
   return (
-    <Screen scrollKey="journal" header={<TopBar title="Journal" />}>
-      <div className="card day-nav" ref={top}>
+    <Screen
+      scrollKey={asked ? undefined : 'journal'}
+      header={
+        <TopBar
+          title="Journal"
+          back={asked ? '/analyse' : undefined}
+          right={<IconButton icon="chart" label="Calendrier et analyse" onClick={openAnalysis} />}
+        />
+      }
+    >
+      <div className="card day-nav">
         <button className="icon-btn" onClick={() => select(addDays(date, -1))} aria-label="Jour précédent">
           <Icon name="chevronLeft" />
         </button>
@@ -305,16 +371,17 @@ export function JournalScreen() {
       <section className="card j-card">
         <h2 className="j-title">Pas</h2>
         <LevelPicker label="Palier de pas atteint" options={STEPS} value={day?.steps} onChange={(steps) => updateDay(date, { steps })} />
-        {!day?.steps && (
+        {day?.steps === undefined && (
           <p className="j-hint">
             {date === today
               ? 'Coche le palier atteint en fin de journée.'
-              : 'Rien de coché : la journée compte pour moins de 5 000 pas.'}
+              : 'Rien de coché : les pas de ce jour ne sont pas notés.'}
           </p>
         )}
       </section>
 
       {/* Les champs repartent de zéro quand on change de jour. */}
+      <Context key={`contexte-${date}`} date={date} day={day} days={days} />
       <Activities key={date} date={date} day={day} />
 
       {(daySessions.length > 0 || weighing) && (
@@ -347,125 +414,15 @@ export function JournalScreen() {
         </section>
       )}
 
-      <section className="section">
-        <header className="section-head">
-          <h2>Calendrier</h2>
-        </header>
-        <div className="tiles tiles-2">
-          <Tile label="Repas propres" value={plural(meals.current, 'jour')} sub={`d'affilée · record ${meals.best}`} />
-          <Tile label="10K pas ou plus" value={plural(steps.current, 'jour')} sub={`d'affilée · record ${steps.best}`} />
-        </div>
-
-        <div className="card cal">
-          <div className="cal-head">
-            <button className="icon-btn" onClick={() => shiftMonth(-1)} aria-label="Mois précédent">
-              <Icon name="chevronLeft" />
-            </button>
-            <div className="cal-head-text">
-              <h3>{fmtMonth(new Date(view.year, view.month, 1, 12).getTime())}</h3>
-              <small>
-                {summary.logged === 0
-                  ? 'Rien de noté ce mois-là'
-                  : `Repas propres : ${summary.meals} j · 10K pas : ${summary.steps} j`}
-              </small>
-            </div>
-            <button className="icon-btn" disabled={latestMonth} onClick={() => shiftMonth(1)} aria-label="Mois suivant">
-              <Icon name="chevronRight" />
-            </button>
-          </div>
-
-          <div className="cal-grid cal-week" aria-hidden="true">
-            {WEEKDAYS.map((d, i) => (
-              <span key={i}>{d}</span>
-            ))}
-          </div>
-          <div className="cal-grid">
-            {cells.map((iso, i) => {
-              if (iso === null) return <span key={`pad-${i}`} />;
-              const log = byDate.get(iso);
-              const marks = dayMarks(log, iso, firstDate, today);
-              const sport = hasActivity(log) || sessions.has(iso);
-              return (
-                <button
-                  key={iso}
-                  className={cx('cal-day', iso === date && 'is-sel', iso === today && 'is-today')}
-                  disabled={iso > today}
-                  aria-pressed={iso === date}
-                  aria-label={`${fmtDateLong(fromIso(iso).getTime())} : ${describeDay(log, marks)}${sport ? ', sport' : ''}`}
-                  onClick={() => select(iso)}
-                >
-                  <span className="cal-num">{Number(iso.slice(8))}</span>
-                  <span className="cal-marks" aria-hidden="true">
-                    <span className="cal-meals">
-                      <i className={`is-${marks.lunch ?? 'none'}`} />
-                      <i className={`is-${marks.dinner ?? 'none'}`} />
-                    </span>
-                    <i className={`cal-steps is-${marks.steps ?? 'none'}`} />
-                  </span>
-                  <span className={cx('cal-sport', sport && 'is-on')} aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-
-          <p className="cal-caption" aria-live="polite">
-            <strong>{fmtDateWeekday(ts)}</strong> · {describeDay(day, selectedMarks)}
-            {selectedSport && ' · sport'}{' '}
-            <button
-              className="link link-inline"
-              onClick={() => top.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}
-            >
-              Modifier
-            </button>
-          </p>
-
-          <div className="cal-legend">
-            <ul className="cal-key">
-              <li>
-                <span className="cal-marks" aria-hidden="true">
-                  <span className="cal-meals">
-                    <i className="is-good" />
-                    <i className="is-good" />
-                  </span>
-                </span>
-                <span>
-                  <strong>Repas</strong> : midi, puis soir
-                </span>
-              </li>
-              <li>
-                <span className="cal-marks" aria-hidden="true">
-                  <i className="cal-steps is-good" />
-                </span>
-                <span>
-                  <strong>Pas</strong> de la journée
-                </span>
-              </li>
-            </ul>
-            <ul>
-              <li>
-                <i className="is-good" />
-                Propre · 10K pas ou plus
-              </li>
-              <li>
-                <i className="is-mid" />
-                Moyen · 5K pas
-              </li>
-              <li>
-                <i className="is-bad" />
-                Cheat · moins de 5K pas
-              </li>
-              <li>
-                <i className="is-none" />
-                Non noté
-              </li>
-              <li>
-                <span className="cal-sport is-on" />
-                Séance ou activité ce jour-là
-              </li>
-            </ul>
-            <p>Repas et pas se comptent séparément : un jour bien mangé reste vert côté repas, même sans les pas.</p>
-          </div>
-        </div>
+      <section className="card group">
+        <button className="row row-btn" onClick={openAnalysis}>
+          <Icon name="chart" size={22} />
+          <span className="row-text">
+            <strong>Calendrier et analyse</strong>
+            <small>Le mois en un coup d'œil, bilan de la semaine, poids</small>
+          </span>
+          <Icon name="chevronRight" size={18} />
+        </button>
       </section>
     </Screen>
   );

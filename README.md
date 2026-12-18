@@ -14,7 +14,12 @@ Application de suivi de séances de musculation, pensée pour le téléphone (PW
 - **Suivi** : calendrier des groupes musculaires avec le repos restant (repère de 48 h), et séances par semaine.
 - **Séances types** : modèles pour démarrer une séance déjà remplie.
 - **Poids du corps** : pesées et courbe d'évolution.
-- **Journal quotidien** : pour chaque jour, le repas du midi et celui du soir (propre, moyen, cheat), le palier de pas atteint (5K, 10K, 15K, 20K+) et les activités en plus (pompes par séries, corde à sauter, course à pied). La date du jour est présélectionnée, et on remonte dans les jours pour compléter un oubli. Un calendrier du mois montre pour chaque jour les repas (midi, soir) et les pas en vert, orange ou rouge. Repas et pas se comptent séparément : jours de repas propres d'affilée d'un côté, jours à 10K pas d'affilée de l'autre.
+- **Journal quotidien** : pour chaque jour, le repas du midi et celui du soir (propre, moyen, cheat), le palier de pas atteint (< 5K, 5K, 10K, 15K, 20K+), le contexte (des tags comme Malade, Déplacement ou Voyage, ceux que tu crées, et une ligne de note) et les activités en plus (pompes par séries, corde à sauter, course à pied). La date du jour est présélectionnée, et on remonte dans les jours pour compléter un oubli. Rien n'est coché d'office : un palier de pas non coché reste « non noté ».
+- **Analyse** : un onglet pour relire ce qui est noté ailleurs.
+  - *Bilan de la semaine* : séances, poids moyen, jours de repas propres et jours à 10K pas, comparés à la semaine d'avant.
+  - *Calendrier* du mois, une vue à la fois (repas, pas, séances, poids, tags), avec une légende repliée propre à chaque vue ; toucher un jour affiche tout ce qui y est noté, avec un lien vers sa séance. Repas et pas se comptent séparément : jours de repas propres d'affilée d'un côté, jours à 10K pas d'affilée de l'autre.
+  - *Poids* : la moyenne des 7 derniers jours (une pesée isolée bouge trop pour se lire seule), le rythme en kg par semaine mesuré sur les 4 dernières semaines, et la date estimée pour un poids visé.
+  - *Force rapportée au poids* : le 1RM estimé divisé par le poids du corps, pour les quatre exercices les plus pratiqués. S'il tient pendant que le poids baisse, la force est conservée.
 - **Sauvegarde** : export et import d'un fichier JSON, avec un rappel en fin de séance dès qu'une séance n'est dans aucune sauvegarde, ou que la dernière sauvegarde a plus de 7 jours.
 
 ## Données
@@ -46,10 +51,10 @@ Le fichier exporté est du JSON lisible tel quel, pour suivre des tendances aill
 | `workouts` | Les séances terminées : `startedAt`, `endedAt`, `name`, et `exercises[]` → `exerciseId` (renvoie à `exercises.id`) et `sets[]`. |
 | `workouts[].exercises[].sets[]` | Une série : `weight` en kg (négatif : aide ; `null` : poids du corps), `reps` (répétitions, ou durée en secondes pour un exercice chronométré ou cardio), `distance` (cardio, dans l'unité de l'exercice), `feel` (`easy`, `medium`, `hard`, s'il a été noté), `doneAt`. |
 | `bodyweights` | Les pesées : `date`, `weight` en kg. |
-| `days` | Le journal, une entrée par jour noté : `date`, `lunch` et `dinner` (`clean`, `medium`, `cheat`), `steps` (palier atteint en milliers : `5`, `10`, `15` ou `20` pour 20K et plus), `pushups` (répétitions de chaque série), `rope` (secondes de chaque passage), `runs[]` (`seconds`, et `km` s'il a été noté). |
-| `templates`, `settings` | Les séances types et les réglages. |
+| `days` | Le journal, une entrée par jour noté : `date`, `lunch` et `dinner` (`clean`, `medium`, `cheat`), `steps` (palier atteint en milliers : `0` pour moins de 5 000 pas, `5`, `10`, `15`, ou `20` pour 20K et plus), `tags` (les tags du jour), `note` (la ligne de note), `pushups` (répétitions de chaque série), `rope` (secondes de chaque passage), `runs[]` (`seconds`, et `km` s'il a été noté). |
+| `templates`, `settings` | Les séances types et les réglages, dont `goalWeight` (le poids visé en kg, `null` s'il n'y en a pas). |
 
-Dans `days`, une clé absente veut dire « non noté ». Un jour sans `steps` compte dans l'application pour moins de 5 000 pas à partir du premier jour noté ; un jour absent du journal n'a rien de noté.
+Dans `days`, une clé absente veut dire « non noté » : un jour sans `steps` n'est pas compté comme une journée à moins de 5 000 pas (jusqu'à la version 1.4, il l'était). Un jour absent du journal n'a rien de noté.
 
 ## Installer sur le téléphone
 
@@ -91,9 +96,9 @@ Après une mise à jour, l'application affiche un bandeau « Nouvelle version di
 
 | Dossier | Contenu |
 |---|---|
-| `src/lib/` | Logique sans interface : types, stockage IndexedDB, store, liste de base des exercices, records, séance, journal, sauvegarde, routeur, alerte sonore |
+| `src/lib/` | Logique sans interface : types, stockage IndexedDB, store, liste de base des exercices, records, séance, journal, analyse (bilan de semaine, rythme du poids, force rapportée au poids), sauvegarde, copie de secours, routeur, alerte sonore |
 | `src/components/` | Composants partagés : éditeur de séance, choix d'exercice, barre de récup, graphique, éléments d'interface |
-| `src/screens/` | Un fichier par écran : séance, historique, exercices, poids, journal, réglages, séance type |
+| `src/screens/` | Un fichier par écran : séance, historique, exercices, poids, journal, analyse, réglages, séance type |
 | `src/styles.css` | Toute la feuille de style (thèmes sombre et clair) |
 | `scripts/` | Génération des icônes |
 

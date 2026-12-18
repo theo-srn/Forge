@@ -89,6 +89,13 @@ const ICONS = {
   trendUp: <path d="M4 16.5l5.5-5.5 3.5 3.5L20 7.5M14.5 7.5H20V13" />,
   trendDown: <path d="M4 7.5l5.5 5.5 3.5-3.5L20 16.5M14.5 16.5H20V11" />,
   trendFlat: <path d="M4 12h16M15 7l5 5-5 5" />,
+  chart: <path d="M5 20v-8M12 20V4.5M19 20v-5.5" />,
+  tag: (
+    <>
+      <path d="M4 4.5h7.5l8.5 8.5-7.5 7.5L4 12z" />
+      <circle cx="8.3" cy="8.8" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof ICONS;

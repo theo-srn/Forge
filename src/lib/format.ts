@@ -24,6 +24,14 @@ export const fmtKg = (n: number, maxDigits = 2) => `${fmtNum(n, maxDigits)} kg`;
 /** Nombre signé avec un vrai signe moins : "−20". */
 export const fmtSigned = (n: number, maxDigits = 2) => (n < 0 ? `−${fmtNum(-n, maxDigits)}` : fmtNum(n, maxDigits));
 
+/** Écart de poids signé : "+0,8 kg", "−1,2 kg", ou "=" quand il s'arrondit à zéro. */
+export function fmtDelta(delta: number, digits = 1): string {
+  const unit = 10 ** digits;
+  const rounded = Math.round(delta * unit) / unit;
+  if (rounded === 0) return '=';
+  return `${rounded > 0 ? '+' : '−'}${fmtNum(Math.abs(rounded), digits)} kg`;
+}
+
 /** Charge d'une série : "62,5 kg", ou "−20 kg" quand c'est une aide. */
 export const fmtLoad = (kg: number) => `${fmtSigned(kg)} kg`;
 

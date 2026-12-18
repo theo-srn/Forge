@@ -43,6 +43,8 @@
   --chart-series: #f26328;
   --chart-grid: #26282d;
   --chart-axis: #474a52;
+  /* Mesures brutes derrière une courbe lissée : en retrait, sans disparaître. */
+  --chart-raw: #8a8e97;
 
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
@@ -87,6 +89,7 @@
   --chart-series: #e8571a;
   --chart-grid: #ecebe7;
   --chart-axis: #c2c1bc;
+  --chart-raw: #8d8b85;
 }
 
 /* ---------- Base ---------- */
@@ -1788,8 +1791,8 @@ button.card:active,
 .tabbar {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 4px max(6px, var(--safe-r)) calc(4px + var(--safe-b)) max(6px, var(--safe-l));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 4px max(4px, var(--safe-r)) calc(4px + var(--safe-b)) max(4px, var(--safe-l));
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
@@ -2636,9 +2639,58 @@ button.card:active,
   color: var(--text-3);
 }
 
-/* Calendrier du mois : sous chaque jour, les repas (deux carrés : midi, soir) puis les pas
-   (une barre). Les deux lignes se suivent d'un jour à l'autre : une semaine de repas propres
-   dessine un ruban vert, que les pas soient faits ou non. */
+/* Tags du jour : des pastilles à toucher, celles qui sont cochées prennent la couleur d'accent. */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1.5px solid transparent;
+  border-radius: 18px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.tag.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.tag:disabled {
+  opacity: 0.4;
+}
+
+.tag-add {
+  padding-left: 9px;
+  border: 1.5px dashed var(--line-strong);
+  background: none;
+  color: var(--accent-text);
+}
+
+.j-card .text-input {
+  height: 44px;
+  font-size: 16px;
+}
+
+.j-card .act-form .text-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ---------- Analyse ---------- */
+
+/* Calendrier du mois : une seule chose à la fois (repas, pas, séances, poids ou tags).
+   Sous le numéro du jour, une pastille porte l'information de la vue choisie. */
 
 .cal {
   padding: 6px 10px 12px;
@@ -2664,6 +2716,9 @@ button.card:active,
 
 .cal-head-text small {
   display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text-2);
   font-size: 12px;
 }
@@ -2671,7 +2726,7 @@ button.card:active,
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px;
+  gap: 4px 3px;
 }
 
 .cal-week {
@@ -2688,9 +2743,9 @@ button.card:active,
 .cal-day {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  padding: 5px 2px 4px;
+  padding: 4px 2px 3px;
   border: 1.5px solid transparent;
   border-radius: 10px;
   color: var(--text);
@@ -2700,7 +2755,7 @@ button.card:active,
   opacity: 0.3;
 }
 
-.cal-day:disabled .cal-marks {
+.cal-day:disabled .cal-pill {
   visibility: hidden;
 }
 
@@ -2723,85 +2778,133 @@ button.card:active,
   font-weight: 800;
 }
 
-.cal-marks {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.cal-meals {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  height: 11px;
-}
-
-.cal-marks i.cal-steps {
-  height: 5px;
-  border-radius: 3px;
-}
-
-.cal-marks i,
-.cal-legend i {
+/* La pastille : un fond discret, le texte à l'encre, et pour un niveau un liseré de sa couleur. */
+.cal-pill {
   display: block;
-  border-radius: 2.5px;
+  height: 18px;
+  padding: 0 2px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 18px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-pill.is-none {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.cal-day.is-sel .cal-pill.is-none {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.cal-pill.is-good,
+.cal-pill.is-mid,
+.cal-pill.is-bad {
+  background: var(--level-soft);
+  box-shadow: inset 0 -3px 0 var(--level);
+  line-height: 15px;
+}
+
+.cal-pill.is-session {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.cal-pill.is-session .icon {
+  margin-top: 2.5px;
+}
+
+.cal-pill.is-extra,
+.cal-pill.is-tag {
   background: var(--surface-3);
 }
 
-.cal-marks i.is-good,
-.cal-marks i.is-mid,
-.cal-marks i.is-bad,
+.cal-day.is-sel .cal-pill.is-extra,
+.cal-day.is-sel .cal-pill.is-tag {
+  background: var(--line-strong);
+}
+
+/* Repas : la pastille est coupée en deux, midi à gauche, soir à droite. */
+.cal-halves {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 0;
+  background: none;
+}
+
+.cal-halves i,
+.cal-legend i {
+  display: block;
+  border-radius: 4px;
+  background: var(--surface-3);
+}
+
+.cal-halves i.is-good,
+.cal-halves i.is-mid,
+.cal-halves i.is-bad,
 .cal-legend i.is-good,
 .cal-legend i.is-mid,
 .cal-legend i.is-bad {
   background: var(--level);
 }
 
-.cal-day.is-sel .cal-marks i.is-none {
+.cal-day.is-sel .cal-halves i.is-none {
   background: var(--line-strong);
 }
 
-/* Séance ou activité ce jour-là : un point sous les marques. */
-.cal-sport {
-  align-self: center;
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-}
-
-.cal-sport.is-on {
-  background: var(--text);
-}
-
-.cal-caption {
-  margin-top: 10px;
-  padding: 0 2px;
-  color: var(--text-2);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.cal-caption strong {
-  color: var(--text);
-  font-weight: 600;
-}
-
+/* Légende : repliée par défaut, et limitée à la vue affichée. */
 .cal-legend {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 10px;
-  padding: 10px 2px 0;
-  border-top: 1px solid var(--line);
+  margin-top: 8px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 12.5px;
   line-height: 1.45;
 }
 
-.cal-legend strong {
-  color: var(--text);
+.cal-legend summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 2px;
+  color: var(--accent-text);
+  font-size: 14px;
   font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.cal-legend summary::-webkit-details-marker {
+  display: none;
+}
+
+.cal-legend summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-top: -3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.cal-legend[open] summary::after {
+  margin-top: 3px;
+  transform: rotate(-135deg);
+}
+
+.cal-legend p,
+.cal-legend ul {
+  padding: 0 2px 4px;
 }
 
 .cal-legend ul {
@@ -2818,19 +2921,160 @@ button.card:active,
 
 .cal-legend i {
   flex: none;
-  width: 12px;
-  height: 10px;
+  width: 14px;
+  height: 12px;
 }
 
-/* Mode d'emploi d'une case : le dessin des repas et celui des pas, à la taille du calendrier. */
-.cal-key .cal-marks {
+.cal-legend i.is-none {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.cal-legend i.is-session {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* Le jour touché : tout ce qui y est noté, en clair. */
+.cal-detail {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.cal-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.cal-detail-head strong {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.cal-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 2px 4px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.cal-facts div {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.cal-facts dt {
+  color: var(--text-2);
+}
+
+.cal-session {
+  width: calc(100% + 20px);
+  margin: 4px -10px -12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 16px 16px;
+}
+
+.cal-session + .cal-session {
+  margin-top: 12px;
+}
+
+/* Remarques sous les tuiles : activités en plus, contexte de la semaine. */
+.an-notes,
+.an-goal {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.an-notes strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.an-goal-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.an-goal-field > span:first-child {
+  flex: 1;
+}
+
+.an-goal-field .set-input {
   flex: none;
-  width: 26px;
+  width: 84px;
 }
 
-.cal-key i {
-  width: auto;
-  height: auto;
+.an-intro {
+  padding: 0 4px;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.an-strength.is-on {
+  background: var(--surface-2);
+}
+
+.an-ratio {
+  flex: none;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.an-more {
+  margin: 0 6px;
+}
+
+/* Clé d'un graphique à deux tracés : la courbe, et les mesures qu'elle résume. */
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.chart-key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.key-line {
+  width: 14px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--chart-series);
+}
+
+.key-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--chart-raw);
+}
+
+.chart-raw {
+  fill: var(--chart-raw);
 }
 
 /* ---------- Séance type ---------- */
